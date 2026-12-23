@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Saltgrave</title>
+<meta name="description" content="A first-person shooter in a drowned salt mine. Find three lamp cores and reach the lift.">
+<meta name="theme-color" content="#05090c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Saltgrave">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body { min-height: 100dvh; }
+  body {
+    /* Keeps the game clear of a phone's notch and home bar when installed. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    box-sizing: border-box;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    background: #05090c;
+    color: #cfe6e4;
+    font: 15px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    display: grid;
+    place-items: center;
+  }
+  main { width: min(96vw, 138vh, 138dvh); }
+  #stage { position: relative; aspect-ratio: 320 / 200; background: #050f16; }
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  #card {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    gap: 0.6rem;
+    text-align: center;
+    padding: 1rem;
+    background: rgb(5 15 22 / 78%);
+  }
+  #card[hidden] { display: none; }
+  h1 {
+    margin: 0;
+    font-size: clamp(1.8rem, 7vw, 4rem);
+    letter-spacing: 0.35em;
+    text-indent: 0.35em;
+    color: #ffb43c;
+    font-weight: 600;
+  }
+  #blurb { margin: 0 auto; max-width: 34rem; color: #9fc4c2; }
+  button {
+    justify-self: center;
+    margin-top: 0.4rem;
+    font: inherit;
+    color: #05090c;
+    background: #ffb43c;
+    border: 0;
+    padding: 0.55rem 1.4rem;
+    cursor: pointer;
+  }
+  button:focus-visible { outline: 2px solid #cfe6e4; outline-offset: 3px; }
+  #keys { margin: 0.7rem 0 0; color: #6f8f8f; font-size: 0.85rem; text-align: center; }
+  kbd { color: #cfe6e4; font: inherit; }
+  /* Touch controls are explained only where there is a touch screen. */
+  #touch { display: none; margin: 0 auto; max-width: 34rem; color: #6f8f8f; font-size: 0.85rem; }
+  @media (pointer: coarse) {
+    #touch { display: block; }
+  }
+  /* A phone held sideways has no room for the key list, so the view takes the full height. */
+  @media (max-height: 520px) {
+    main { width: min(100vw, 160vh, 160dvh); }
+    #keys { display: none; }
+    #card { gap: 0.3rem; }
+    h1 { font-size: clamp(1.4rem, 9vh, 2.6rem); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div id="stage">
+    <canvas id="view" width="320" height="200" aria-label="Saltgrave game view"></canvas>
+    <div id="card">
+      <h1>SALTGRAVE</h1>
+      <p id="blurb">The salt mine flooded and the lift went dark. Find the three lamp cores, wake the lift, and get out.</p>
+      <p id="touch">Drag the left half to move · drag the right half to turn · tap the right half to fire</p>
+      <button id="go" type="button">Dive</button>
+    </div>
+  </div>
+  <p id="keys"><kbd>W A S D</kbd> move · <kbd>mouse</kbd> or <kbd>← →</kbd> turn · <kbd>click</kbd> or <kbd>space</kbd> fire a flare · <kbd>Esc</kbd> pause</p>
+</main>
+<script type="module" src="game.js"></script>
+</body>
+</html>

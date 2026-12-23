@@ -1,0 +1,16 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/saltgrave
+
+# Built from the Blood source by tools/build.sh.
+/web/saltgrave.wasm
+
+# Amp orb state.
+.amp/portals/
+.amp/in/

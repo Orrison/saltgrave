@@ -1,0 +1,52 @@
+/// What the web page can call. A page opens a game, then each animation frame ticks it and
+/// asks for a picture.
+namespace saltgrave
+
+/// Starts a game and returns its handle for the other calls.
+@export("sg_open")
+pub fn sg_open() -> u64 {
+    std.hot.box_new<Game>(Game.new())
+}
+
+/// Ends a game and frees its memory. False when the handle is not a live game.
+@export("sg_close")
+pub fn sg_close(handle: u64) -> bool {
+    std.hot.try_box_drop<Game>(handle)
+}
+
+/// Advances the game by `dt` seconds. `keys` holds the `KEY_*` flags that are down and `turn`
+/// is mouse turning in radians. Returns the `EV_*` flags for what happened.
+@export("sg_tick")
+pub fn sg_tick(handle: u64, dt: f32, keys: u32, turn: f32) -> u32 {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return 0 }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    g.step(dt, keys, turn)
+}
+
+/// Draws the current view into `fb`, which must hold `VIEW_W * VIEW_H` pixels.
+/// False when the handle or the buffer size is wrong.
+@export("sg_frame")
+pub fn sg_frame(handle: u64, mut fb: [u32]) -> bool {
+    if fb.len() != VIEW_W * VIEW_H { return false }
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return false }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    g.draw(mut fb)
+    true
+}
+
+/// Reads one number for the page: 0 phase (0 playing, 1 dead, 2 escaped), 1 health, 2 flares,
+/// 3 cores held, 4 cores in the level, 5 creatures still standing.
+@export("sg_stat")
+pub fn sg_stat(handle: u64, which: u32) -> i32 {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return -1 }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    if which == 0 {
+        return if g.phase == Phase.Playing { 0 } else if g.phase == Phase.Dead { 1 } else { 2 }
+    }
+    if which == 1 { return g.health }
+    if which == 2 { return g.flares }
+    if which == 3 { return g.cores.to_i32() }
+    if which == 4 { return g.cores_total.to_i32() }
+    if which == 5 { return g.mobs_left().to_i32() }
+    -1
+}

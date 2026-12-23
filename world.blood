@@ -1,0 +1,486 @@
+/// The rules of Saltgrave: the mine's layout, the diver, the creatures and what happens each tick.
+namespace saltgrave
+
+pub const MAP_W: u64 = 24
+pub const MAP_H: u64 = 24
+
+/// The drowned mine, one character per cell.
+/// Walls: `#` salt rock, `T` timber bracing, `B` bulkhead, `C` crystal vein, `X` the lift door.
+/// Floor: `.` empty, `P` the diver, `E` the lift pad, `h` husk, `w` wisp,
+/// `f` flares, `a` air tank, `k` lamp core.
+priv const LEVEL: str = """
+########################
+#P...#......T....#.....#
+#....#......T....#..k..#
+#....T..h...T....#.....#
+#....#......TTT.TT.....#
+#.f..#.................#
+###.##....CC...........#
+#......a..CC....BBB.BBB#
+#.........w.....B.....B#
+#TT.TTTT........B..w..B#
+#......T....h...B.....B#
+#..k...T........B..k..B#
+#......T...f....B.f...B#
+#..w...TTT.TTTTTBBBBBBB#
+#......#...............#
+####.###..h.......a....#
+#......#.......CC......#
+#..a...#.......CC...w..#
+#......#...............#
+#..h.....f.....BBXBB...#
+#......#.......B...B...#
+#......#..h....B.E.B...#
+#......#.......B...B...#
+########################
+"""
+
+pub const KEY_FORWARD: u32 = 1
+pub const KEY_BACK: u32 = 2
+pub const KEY_LEFT: u32 = 4
+pub const KEY_RIGHT: u32 = 8
+pub const KEY_TURN_LEFT: u32 = 16
+pub const KEY_TURN_RIGHT: u32 = 32
+pub const KEY_FIRE: u32 = 64
+
+/// Things that happened during a tick, for the page to turn into sound.
+pub const EV_FIRE: u32 = 1
+pub const EV_DRY: u32 = 2
+pub const EV_IMPACT: u32 = 4
+pub const EV_MOB_HIT: u32 = 8
+pub const EV_MOB_DOWN: u32 = 16
+pub const EV_HURT: u32 = 32
+pub const EV_PICKUP: u32 = 64
+pub const EV_CORE: u32 = 128
+pub const EV_DOOR: u32 = 256
+pub const EV_WAKE: u32 = 512
+pub const EV_BOLT: u32 = 1024
+pub const EV_WIN: u32 = 2048
+pub const EV_DEATH: u32 = 4096
+
+pub const MAX_HEALTH: i32 = 100
+pub const MAX_FLARES: i32 = 15
+/// The caster refills itself up to this many flares, so the diver is never unarmed for long.
+priv const TRICKLE_FLARES: i32 = 3
+priv const TRICKLE_SECONDS: f32 = 2.5
+
+priv const WALK_SPEED: f32 = 3.2
+priv const TURN_SPEED: f32 = 2.6
+priv const BODY: f32 = 0.22
+priv const FLARE_SPEED: f32 = 11.0
+priv const BOLT_SPEED: f32 = 4.5
+/// How long a creature takes to crumble once it is beaten, in seconds.
+pub const MELT_SECONDS: f32 = 0.5
+
+@derive(Copy, Eq)
+pub enum Phase { Playing, Dead, Escaped }
+
+@derive(Copy, Eq)
+pub enum MobKind { Husk, Wisp }
+
+@derive(Copy, Eq)
+pub enum MobMode { Asleep, Hunting, Melting, Gone }
+
+/// A creature of the mine.
+@derive(Copy)
+pub struct Mob {
+    kind: MobKind
+    mode: MobMode
+    x: f32
+    y: f32
+    hp: i32
+    /// Seconds until its next attack, or seconds spent melting.
+    timer: f32
+    /// Seconds left of the white flash that shows a hit.
+    flash: f32
+    /// Offsets its animation so creatures do not move in step.
+    beat: f32
+}
+
+@derive(Copy, Eq)
+pub enum ItemKind { Flares, Tank, Core, Beacon }
+
+@derive(Copy)
+pub struct Item {
+    kind: ItemKind
+    x: f32
+    y: f32
+    taken: bool
+}
+
+/// A flare from the diver or a bolt from a wisp.
+@derive(Copy)
+pub struct Shot {
+    x: f32
+    y: f32
+    dx: f32
+    dy: f32
+    mine: bool
+    live: bool
+}
+
+/// One sprite waiting to be drawn this frame.
+@derive(Copy)
+pub struct Bill {
+    side: f32
+    depth: f32
+    picture: u64
+    size: f32
+    lift: f32
+    bright: bool
+    white: bool
+    melt: f32
+}
+
+/// Everything the game remembers between frames.
+pub struct Game {
+    /// 0 is open floor; any other value is a wall picture number plus one.
+    cells: Vec<u8>
+    x: f32
+    y: f32
+    angle: f32
+    health: i32
+    flares: i32
+    cores: u32
+    cores_total: u32
+    phase: Phase
+    cooldown: f32
+    trickle: f32
+    recoil: f32
+    hurt: f32
+    glint: f32
+    stride: f32
+    clock: f32
+    door: u64
+    pad: u64
+    mobs: Vec<Mob>
+    items: Vec<Item>
+    shots: Vec<Shot>
+    textures: Vec<u32>
+    sprites: Vec<u32>
+    caster: Vec<u32>
+    depth: Vec<f32>
+    bills: Vec<Bill>
+}
+
+/// Opens a fresh game from the level map.
+pub fn Game.new() -> Game {
+    let g = Game {
+        cells: Vec.with_capacity<u8>(MAP_W * MAP_H)
+        x: 1.5
+        y: 1.5
+        angle: 0.9
+        health: MAX_HEALTH
+        flares: 8
+        cores: 0
+        cores_total: 0
+        phase: .Playing
+        cooldown: 0.0
+        trickle: 0.0
+        recoil: 0.0
+        hurt: 0.0
+        glint: 0.0
+        stride: 0.0
+        clock: 0.0
+        door: 0
+        pad: 0
+        mobs: []
+        items: []
+        shots: []
+        textures: paint_textures()
+        sprites: paint_sprites()
+        caster: paint_caster()
+        depth: []
+        bills: []
+    }
+    for i in 0..LEVEL.len() {
+        let c = LEVEL.byte(i)
+        if c == '\n' || c == ' ' { continue }
+        let at = g.cells.len()
+        let x = (at % MAP_W).to_f32() + 0.5
+        let y = (at / MAP_W).to_f32() + 0.5
+        let wall: u8 = 0
+        if c == '#' { wall = TEX_SALT.to_u8() + 1 }
+        if c == 'T' { wall = TEX_TIMBER.to_u8() + 1 }
+        if c == 'B' { wall = TEX_BULKHEAD.to_u8() + 1 }
+        if c == 'C' { wall = TEX_VEIN.to_u8() + 1 }
+        if c == 'X' {
+            wall = TEX_LIFT.to_u8() + 1
+            g.door = at
+        }
+        if c == 'P' {
+            g.x = x
+            g.y = y
+        }
+        if c == 'E' {
+            g.pad = at
+            g.items.push(Item { kind: .Beacon, x, y, taken: false })
+        }
+        if c == 'h' { g.mobs.push(Mob { kind: .Husk, mode: .Asleep, x, y, hp: 3, timer: 0.0, flash: 0.0, beat: x + y }) }
+        if c == 'w' { g.mobs.push(Mob { kind: .Wisp, mode: .Asleep, x, y, hp: 1, timer: 1.0, flash: 0.0, beat: x + y }) }
+        if c == 'f' { g.items.push(Item { kind: .Flares, x, y, taken: false }) }
+        if c == 'a' { g.items.push(Item { kind: .Tank, x, y, taken: false }) }
+        if c == 'k' {
+            g.items.push(Item { kind: .Core, x, y, taken: false })
+            g.cores_total += 1
+        }
+        g.cells.push(wall)
+    }
+    g
+}
+
+/// The wall number at a cell, treating everything off the map as rock.
+pub fn Game.cell(g: Game, cx: i32, cy: i32) -> u8 {
+    if cx < 0 || cy < 0 || cx >= MAP_W.to_i32() || cy >= MAP_H.to_i32() { return 1 }
+    g.cells[cy.to_u64() * MAP_W + cx.to_u64()]
+}
+
+priv fn Game.solid(g: Game, x: f32, y: f32) -> bool {
+    g.cell(std.f32.floor(x).to_i32(), std.f32.floor(y).to_i32()) != 0
+}
+
+/// True when a body of half-width `r` centred on (`x`, `y`) would overlap a wall.
+pub fn Game.blocked(g: Game, x: f32, y: f32, r: f32) -> bool {
+    g.solid(x - r, y - r) || g.solid(x + r, y - r) || g.solid(x - r, y + r) || g.solid(x + r, y + r)
+}
+
+/// True when no wall stands between two points.
+pub fn Game.sees(g: Game, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+    let dx = bx - ax
+    let dy = by - ay
+    let steps = (std.f32.sqrt(dx * dx + dy * dy) * 8.0).to_u64() + 1
+    for i in 1..steps {
+        let t = i.to_f32() / steps.to_f32()
+        if g.solid(ax + dx * t, ay + dy * t) { return false }
+    }
+    true
+}
+
+/// How many creatures are still standing.
+pub fn Game.mobs_left(g: Game) -> u32 {
+    let n: u32 = 0
+    for m in g.mobs {
+        if m.mode == MobMode.Asleep || m.mode == MobMode.Hunting { n += 1 }
+    }
+    n
+}
+
+priv fn Game.walk(mut g: Game, dt: f32, keys: u32) {
+    let ahead: f32 = 0.0
+    let aside: f32 = 0.0
+    if keys & KEY_FORWARD != 0 { ahead += 1.0 }
+    if keys & KEY_BACK != 0 { ahead -= 1.0 }
+    if keys & KEY_RIGHT != 0 { aside += 1.0 }
+    if keys & KEY_LEFT != 0 { aside -= 1.0 }
+    if ahead == 0.0 && aside == 0.0 { return }
+    let pace: f32 = if ahead != 0.0 && aside != 0.0 { 0.7071 } else { 1.0 }
+    let c = std.f32.cos(g.angle)
+    let s = std.f32.sin(g.angle)
+    let mx = (c * ahead - s * aside) * WALK_SPEED * pace * dt
+    let my = (s * ahead + c * aside) * WALK_SPEED * pace * dt
+    if !g.blocked(g.x + mx, g.y, BODY) { g.x += mx }
+    if !g.blocked(g.x, g.y + my, BODY) { g.y += my }
+    g.stride += dt * 9.0
+}
+
+priv fn Game.shoot(mut g: Game, dt: f32, keys: u32) -> u32 {
+    g.cooldown = std.f32.max(0.0, g.cooldown - dt)
+    g.recoil = std.f32.max(0.0, g.recoil - dt * 4.0)
+    if g.flares < TRICKLE_FLARES {
+        g.trickle += dt
+        if g.trickle >= TRICKLE_SECONDS {
+            g.trickle = 0.0
+            g.flares += 1
+        }
+    } else {
+        g.trickle = 0.0
+    }
+    if keys & KEY_FIRE == 0 || g.cooldown > 0.0 { return 0 }
+    if g.flares == 0 {
+        g.cooldown = 0.4
+        return EV_DRY
+    }
+    let c = std.f32.cos(g.angle)
+    let s = std.f32.sin(g.angle)
+    g.shots.push(Shot { x: g.x + c * 0.3, y: g.y + s * 0.3, dx: c * FLARE_SPEED, dy: s * FLARE_SPEED, mine: true, live: true })
+    g.flares -= 1
+    g.cooldown = 0.32
+    g.recoil = 1.0
+    EV_FIRE
+}
+
+/// Moves a creature by (`mx`, `my`), sliding along any wall in the way.
+priv fn Game.shove(g: Game, m: Mob, mx: f32, my: f32) -> Mob {
+    let out = m
+    if !g.blocked(out.x + mx, out.y, 0.3) { out.x += mx }
+    if !g.blocked(out.x, out.y + my, 0.3) { out.y += my }
+    out
+}
+
+priv fn Game.wound(mut g: Game, amount: i32) -> u32 {
+    g.health -= amount
+    g.hurt = 0.35
+    if g.health > 0 { return EV_HURT }
+    g.health = 0
+    g.phase = .Dead
+    EV_HURT | EV_DEATH
+}
+
+priv fn Game.move_mobs(mut g: Game, dt: f32) -> u32 {
+    let events: u32 = 0
+    for i in 0..g.mobs.len() {
+        let m = g.mobs[i]
+        m.flash = std.f32.max(0.0, m.flash - dt)
+        let dx = g.x - m.x
+        let dy = g.y - m.y
+        let dist = std.f32.sqrt(dx * dx + dy * dy)
+        if m.mode == MobMode.Melting {
+            m.timer += dt
+            if m.timer >= MELT_SECONDS { m.mode = .Gone }
+        } else if m.mode == MobMode.Asleep {
+            if dist < 9.0 && g.sees(m.x, m.y, g.x, g.y) {
+                m.mode = .Hunting
+                events |= EV_WAKE
+            }
+        } else if m.mode == MobMode.Hunting && dist > 0.01 {
+            m.timer = std.f32.max(0.0, m.timer - dt)
+            let ux = dx / dist
+            let uy = dy / dist
+            if m.kind == MobKind.Husk {
+                if dist > 0.7 { m = g.shove(m, ux * 1.5 * dt, uy * 1.5 * dt) }
+                if dist < 0.85 && m.timer == 0.0 {
+                    m.timer = 0.9
+                    events |= g.wound(12)
+                }
+            } else {
+                let drift: f32 = if dist > 3.6 { 1.9 } else if dist < 2.2 { -1.4 } else { 0.0 }
+                m = g.shove(m, ux * drift * dt, uy * drift * dt)
+                if m.timer == 0.0 && dist < 8.0 && g.sees(m.x, m.y, g.x, g.y) {
+                    m.timer = 1.7
+                    g.shots.push(Shot { x: m.x + ux * 0.3, y: m.y + uy * 0.3, dx: ux * BOLT_SPEED, dy: uy * BOLT_SPEED, mine: false, live: true })
+                    events |= EV_BOLT
+                }
+            }
+        }
+        g.mobs[i] = m
+    }
+    events
+}
+
+/// Hurts the first standing creature within reach of a flare; false when it hit nothing.
+priv fn Game.burn(mut g: Game, x: f32, y: f32) -> u32 {
+    for i in 0..g.mobs.len() {
+        let m = g.mobs[i]
+        if m.mode == MobMode.Melting || m.mode == MobMode.Gone { continue }
+        let dx = m.x - x
+        let dy = m.y - y
+        if dx * dx + dy * dy > 0.2 { continue }
+        m.hp -= 1
+        m.flash = 0.15
+        let event = EV_MOB_HIT
+        if m.hp <= 0 {
+            m.mode = .Melting
+            m.timer = 0.0
+            event = EV_MOB_DOWN
+        } else if m.mode == MobMode.Asleep {
+            m.mode = .Hunting
+        }
+        g.mobs[i] = m
+        return event
+    }
+    0
+}
+
+priv fn Game.move_shots(mut g: Game, dt: f32) -> u32 {
+    let events: u32 = 0
+    for i in 0..g.shots.len() {
+        let s = g.shots[i]
+        s.x += s.dx * dt
+        s.y += s.dy * dt
+        if g.solid(s.x, s.y) {
+            s.live = false
+            events |= EV_IMPACT
+        } else if s.mine {
+            let hit = g.burn(s.x, s.y)
+            if hit != 0 {
+                s.live = false
+                events |= hit
+            }
+        } else {
+            let dx = g.x - s.x
+            let dy = g.y - s.y
+            if dx * dx + dy * dy < 0.12 {
+                s.live = false
+                events |= g.wound(9)
+            }
+        }
+        g.shots[i] = s
+    }
+    let kept: u64 = 0
+    for i in 0..g.shots.len() {
+        let s = g.shots[i]
+        if s.live {
+            g.shots[kept] = s
+            kept += 1
+        }
+    }
+    while g.shots.len() > kept {
+        let _ = g.shots.pop() ?? Shot { x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, mine: false, live: false }
+    }
+    events
+}
+
+priv fn Game.gather(mut g: Game) -> u32 {
+    let events: u32 = 0
+    for i in 0..g.items.len() {
+        let it = g.items[i]
+        if it.taken || it.kind == ItemKind.Beacon { continue }
+        let dx = it.x - g.x
+        let dy = it.y - g.y
+        if dx * dx + dy * dy > 0.3 { continue }
+        if it.kind == ItemKind.Flares {
+            if g.flares >= MAX_FLARES { continue }
+            g.flares = std.num.min(MAX_FLARES, g.flares + 5)
+            events |= EV_PICKUP
+        } else if it.kind == ItemKind.Tank {
+            if g.health >= MAX_HEALTH { continue }
+            g.health = std.num.min(MAX_HEALTH, g.health + 30)
+            events |= EV_PICKUP
+        } else {
+            g.cores += 1
+            events |= EV_CORE
+            if g.cores == g.cores_total {
+                g.cells[g.door] = 0
+                events |= EV_DOOR
+            }
+        }
+        it.taken = true
+        g.items[i] = it
+        g.glint = 0.25
+    }
+    events
+}
+
+/// Advances the game by `dt` seconds and returns the `EV_*` flags for what happened.
+/// `keys` holds the `KEY_*` flags that are down; `turn` is extra turning from the mouse, in radians.
+pub fn Game.step(mut g: Game, dt_in: f32, keys: u32, turn: f32) -> u32 {
+    let dt = std.f32.clamp(dt_in, 0.0, 0.05)
+    g.clock += dt
+    g.hurt = std.f32.max(0.0, g.hurt - dt)
+    g.glint = std.f32.max(0.0, g.glint - dt)
+    if g.phase != Phase.Playing { return 0 }
+    g.angle += turn
+    if keys & KEY_TURN_LEFT != 0 { g.angle -= TURN_SPEED * dt }
+    if keys & KEY_TURN_RIGHT != 0 { g.angle += TURN_SPEED * dt }
+    g.walk(dt, keys)
+    let events = g.shoot(dt, keys)
+    events |= g.move_mobs(dt)
+    events |= g.move_shots(dt)
+    events |= g.gather()
+    let here = std.f32.floor(g.y).to_u64() * MAP_W + std.f32.floor(g.x).to_u64()
+    if g.phase == Phase.Playing && here == g.pad {
+        g.phase = .Escaped
+        events |= EV_WIN
+    }
+    events
+}

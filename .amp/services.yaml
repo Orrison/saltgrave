@@ -1,0 +1,6 @@
+services:
+  web:
+    command: tools/build.sh && python3 -m http.server "$PORT" --directory web
+    portal:
+      title: Saltgrave
+      description: Rebuilds the game from the Blood source each time the service starts. Run `amp orb service restart web` after changing a .blood file.

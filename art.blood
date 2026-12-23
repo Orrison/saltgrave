@@ -1,0 +1,503 @@
+/// Every wall, floor and creature picture in Saltgrave, painted by arithmetic when a game opens.
+/// Nothing is loaded from a file.
+namespace saltgrave
+
+/// Side of a square wall or floor picture, in pixels.
+pub const TEX: u64 = 64
+pub const TEX_AREA: u64 = 4096
+/// Wall and floor pictures, in the order of the `TEX_*` constants.
+pub const TEX_COUNT: u64 = 7
+
+pub const TEX_SALT: u64 = 0
+pub const TEX_TIMBER: u64 = 1
+pub const TEX_BULKHEAD: u64 = 2
+pub const TEX_VEIN: u64 = 3
+pub const TEX_LIFT: u64 = 4
+pub const TEX_FLOOR: u64 = 5
+pub const TEX_ROOF: u64 = 6
+
+/// Side of a square creature or item picture, in pixels.
+pub const SPR: u64 = 64
+pub const SPR_AREA: u64 = 4096
+/// Every sprite has two frames; still sprites repeat the same one.
+pub const SPR_FRAMES: u64 = 2
+pub const SPR_COUNT: u64 = 8
+
+pub const SPR_HUSK: u64 = 0
+pub const SPR_WISP: u64 = 1
+pub const SPR_FLARES: u64 = 2
+pub const SPR_TANK: u64 = 3
+pub const SPR_CORE: u64 = 4
+pub const SPR_BEACON: u64 = 5
+pub const SPR_FLARE: u64 = 6
+pub const SPR_BOLT: u64 = 7
+
+/// Scrambles a lattice point into 32 well-mixed bits.
+@overflow(wrap)
+pub fn hash(x: u32, y: u32, seed: u32) -> u32 {
+    let h: u32 = x * 374761393 + y * 668265263 + seed * 2246822519
+    h = (h ^ (h >> 13)) * 1274126177
+    h ^ (h >> 16)
+}
+
+/// A repeatable value from 0 to 1 for a lattice point.
+priv fn rnd(x: u32, y: u32, seed: u32) -> f32 {
+    (hash(x, y, seed) & 0xFFFF).to_f32() / 65535.0
+}
+
+/// Smooth noise from 0 to 1 that repeats every `period` cells, so pictures tile.
+priv fn noise(x: f32, y: f32, period: u32, seed: u32) -> f32 {
+    let x0 = std.f32.floor(x)
+    let y0 = std.f32.floor(y)
+    let fx = x - x0
+    let fy = y - y0
+    let ix = x0.to_u32() % period
+    let iy = y0.to_u32() % period
+    let jx = (ix + 1) % period
+    let jy = (iy + 1) % period
+    let sx = fx * fx * (3.0 - 2.0 * fx)
+    let sy = fy * fy * (3.0 - 2.0 * fy)
+    let a = std.f32.lerp(rnd(ix, iy, seed), rnd(jx, iy, seed), sx)
+    let b = std.f32.lerp(rnd(ix, jy, seed), rnd(jx, jy, seed), sx)
+    std.f32.lerp(a, b, sy)
+}
+
+/// Three layers of tiling noise across one wall picture, from 0 to 1.
+priv fn cloud(u: u64, v: u64, seed: u32) -> f32 {
+    let x = u.to_f32() / 64.0
+    let y = v.to_f32() / 64.0
+    let low = noise(x * 4.0, y * 4.0, 4, seed) * 0.55
+    let mid = noise(x * 8.0, y * 8.0, 8, seed + 1) * 0.3
+    let high = noise(x * 16.0, y * 16.0, 16, seed + 2) * 0.15
+    low + mid + high
+}
+
+priv fn channel(x: f32) -> u32 {
+    std.f32.clamp(x, 0.0, 255.0).to_u32()
+}
+
+/// Packs an opaque colour the way a canvas reads it: red in the lowest byte.
+pub fn rgb(r: f32, g: f32, b: f32) -> u32 {
+    0xFF000000 | (channel(b) << 16) | (channel(g) << 8) | channel(r)
+}
+
+priv fn salt(u: u64, v: u64) -> u32 {
+    let k = 0.38 + cloud(u, v, 11) * 0.55 + rnd(u.to_u32(), v.to_u32(), 5) * 0.08
+    let seam = std.f32.abs(cloud(u, v, 40) - 0.5)
+    let crack: f32 = if seam < 0.018 { 0.5 } else { 1.0 }
+    let fleck: f32 = if hash(u.to_u32(), v.to_u32(), 77) % 89 == 0 { 70.0 } else { 0.0 }
+    rgb((k * 128.0 + fleck) * crack, (k * 156.0 + fleck) * crack, (k * 166.0 + fleck) * crack)
+}
+
+priv fn timber(u: u64, v: u64) -> u32 {
+    let post = (u >= 6 && u < 16) || (u >= 48 && u < 58)
+    let beam = v >= 8 && v < 18
+    if !post && !beam { return salt(u, v) }
+    let bolt_u = u == 10 || u == 11 || u == 52 || u == 53
+    if post && beam && bolt_u && (v == 12 || v == 13) { return rgb(28.0, 24.0, 22.0) }
+    let grain: f32 = if beam {
+        noise(u.to_f32() / 16.0, v.to_f32() / 2.0, 4, 23)
+    } else {
+        noise(u.to_f32() / 2.0, v.to_f32() / 16.0, 4, 29)
+    }
+    let edge_u = u == 6 || u == 15 || u == 48 || u == 57
+    let edge: f32 = if (beam && (v == 8 || v == 17)) || (post && !beam && edge_u) { 0.6 } else { 1.0 }
+    let k = (0.55 + grain * 0.45) * edge
+    rgb(k * 132.0, k * 92.0, k * 54.0)
+}
+
+priv fn bulkhead(u: u64, v: u64) -> u32 {
+    let pu = u % 32
+    let pv = v % 32
+    if pu == 0 || pv == 0 { return rgb(18.0, 22.0, 26.0) }
+    let rivet = (pu == 4 || pu == 28) && (pv == 4 || pv == 28)
+    if rivet { return rgb(150.0, 160.0, 165.0) }
+    let lip: f32 = if pu == 1 || pv == 1 { 1.25 } else { 1.0 }
+    let k = (0.5 + cloud(u, v, 61) * 0.3) * lip
+    let streak = noise(u.to_f32() / 4.0, v.to_f32() / 32.0, 2, 90) * 0.6 + cloud(u, v, 93) * 0.6
+    let rust = std.f32.clamp((streak - 0.55) * 5.0, 0.0, 1.0)
+    let r = std.f32.lerp(k * 92.0, 150.0 * (0.6 + k * 0.5), rust)
+    let g = std.f32.lerp(k * 108.0, 78.0 * (0.6 + k * 0.5), rust)
+    let b = std.f32.lerp(k * 118.0, 40.0 * (0.6 + k * 0.5), rust)
+    rgb(r, g, b)
+}
+
+priv fn vein(u: u64, v: u64) -> u32 {
+    let k = 0.2 + cloud(u, v, 11) * 0.35
+    let ridge = std.f32.abs(cloud(u, v, 70) - 0.5)
+    let glow = std.f32.clamp(1.0 - ridge * 16.0, 0.0, 1.0)
+    let lit = glow * glow
+    rgb(k * 110.0 + lit * 60.0, k * 140.0 + lit * 235.0, k * 150.0 + lit * 215.0)
+}
+
+priv fn lift(u: u64, v: u64) -> u32 {
+    if u < 3 || u >= 61 || v < 3 { return rgb(34.0, 38.0, 44.0) }
+    if u == 31 || u == 32 { return rgb(10.0, 12.0, 14.0) }
+    let off: u64 = if u < 32 { 31 - u } else { u - 32 }
+    let chevron = (v + off) % 16 < 5 && off < 22
+    let k = 0.6 + cloud(u, v, 81) * 0.3
+    if chevron { return rgb(k * 250.0, k * 176.0, k * 42.0) }
+    rgb(k * 66.0, k * 74.0, k * 86.0)
+}
+
+priv fn floor(u: u64, v: u64) -> u32 {
+    let k = 0.5 + cloud(u, v, 31) * 0.4 + rnd(u.to_u32(), v.to_u32(), 9) * 0.06
+    let seam = std.f32.abs(cloud(u, v, 35) - 0.5)
+    let crack: f32 = if seam < 0.014 { 0.6 } else { 1.0 }
+    rgb(k * 168.0 * crack, k * 164.0 * crack, k * 150.0 * crack)
+}
+
+priv fn roof(u: u64, v: u64) -> u32 {
+    let k = 0.25 + cloud(u, v, 51) * 0.5
+    let drip = noise(u.to_f32() / 8.0, v.to_f32() / 8.0, 8, 57)
+    let wet: f32 = if drip > 0.72 { 1.35 } else { 1.0 }
+    rgb(k * 62.0 * wet, k * 84.0 * wet, k * 96.0 * wet)
+}
+
+/// The colour of pixel (`u`, `v`) of wall or floor picture `kind`.
+pub fn texel(kind: u64, u: u64, v: u64) -> u32 {
+    if kind == TEX_SALT { return salt(u, v) }
+    if kind == TEX_TIMBER { return timber(u, v) }
+    if kind == TEX_BULKHEAD { return bulkhead(u, v) }
+    if kind == TEX_VEIN { return vein(u, v) }
+    if kind == TEX_LIFT { return lift(u, v) }
+    if kind == TEX_FLOOR { return floor(u, v) }
+    roof(u, v)
+}
+
+/// Paints every wall and floor picture, one after another.
+pub fn paint_textures() -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(TEX_COUNT * TEX_AREA)
+    for kind in 0..TEX_COUNT {
+        for v in 0..TEX {
+            for u in 0..TEX {
+                out.push(texel(kind, u, v))
+            }
+        }
+    }
+    out
+}
+
+/// Maps a sprite pixel's row or column to the range -1 to 1, measured at the pixel's centre.
+priv fn unit(p: u64) -> f32 {
+    (p.to_f32() + 0.5) * 2.0 / SPR.to_f32() - 1.0
+}
+
+priv fn in_ellipse(x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> bool {
+    let dx = (x - cx) / rx
+    let dy = (y - cy) / ry
+    dx * dx + dy * dy < 1.0
+}
+
+/// True inside an upward spike whose tip is at (`cx`, `top`) and that widens down to `bottom`.
+priv fn in_spike(x: f32, y: f32, cx: f32, top: f32, bottom: f32, spread: f32) -> bool {
+    y > top && y < bottom && std.f32.abs(x - cx) < (y - top) * spread
+}
+
+/// The salt husk's outline: a hunched body of crystal with shards for shoulders.
+priv fn husk_shape(x: f32, y: f32, lean: f32) -> bool {
+    if in_ellipse(x, y, lean * 0.5, 0.18, 0.5, 0.6) { return true }
+    if in_ellipse(x, y, lean, -0.52, 0.27, 0.25) { return true }
+    if in_spike(x, y, -0.58 + lean, -0.85, -0.05, 0.3) { return true }
+    if in_spike(x, y, 0.6 + lean, -0.7, -0.05, 0.32) { return true }
+    if in_spike(x, y, 0.12 + lean, -1.0, -0.6, 0.35) { return true }
+    let left_foot = 0.96 + lean * 0.8
+    let right_foot = 0.96 - lean * 0.8
+    if std.f32.abs(x + 0.26) < 0.17 && y > 0.5 && y < left_foot { return true }
+    std.f32.abs(x - 0.26) < 0.17 && y > 0.5 && y < right_foot
+}
+
+priv fn husk(px: u64, py: u64, frame: u64) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    let lean: f32 = if frame == 0 { -0.07 } else { 0.07 }
+    if !husk_shape(x, y, lean) { return 0 }
+    let step: f32 = 0.045
+    let rim = !husk_shape(x - step, y, lean) || !husk_shape(x + step, y, lean) || !husk_shape(x, y - step, lean) || !husk_shape(x, y + step, lean)
+    if rim { return rgb(24.0, 34.0, 44.0) }
+    let eye_y = y + 0.54
+    let left_eye = x - lean + 0.11
+    let right_eye = x - lean - 0.11
+    if eye_y * eye_y + left_eye * left_eye < 0.0055 || eye_y * eye_y + right_eye * right_eye < 0.0055 {
+        return rgb(255.0, 176.0, 48.0)
+    }
+    let facet = rnd(px.to_u32() / 6, (py.to_u32() + px.to_u32() / 2) / 6, 17)
+    let k = 0.5 + facet * 0.42 - x * 0.14 - y * 0.08
+    rgb(k * 214.0, k * 228.0, k * 240.0)
+}
+
+/// The brine wisp: a lantern-bright dome trailing four tendrils.
+priv fn wisp(px: u64, py: u64, frame: u64) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    let phase: f32 = if frame == 0 { 0.0 } else { 2.2 }
+    if y < -0.02 && in_ellipse(x, y, 0.0, -0.22, 0.58, 0.5) {
+        if in_ellipse(x, y, 0.0, -0.3, 0.07, 0.17) { return rgb(8.0, 40.0, 52.0) }
+        let dx = x / 0.58
+        let dy = (y + 0.22) / 0.5
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d > 0.86 { return rgb(20.0, 120.0, 110.0) }
+        let k = 1.0 - d * 0.75
+        return rgb(60.0 + k * 190.0, 205.0 + k * 50.0, 150.0 + k * 70.0)
+    }
+    if y < -0.02 || y > 0.9 { return 0 }
+    for i in 0..4u64 {
+        let n = i.to_f32()
+        let root = -0.39 + n * 0.26
+        let reach = 0.6 + rnd(i.to_u32(), 3, 41) * 0.3
+        let sway = std.f32.sin(y * 7.0 + phase + n * 1.7) * 0.09 * (y + 0.2)
+        if y < reach && std.f32.abs(x - root - sway) < 0.055 {
+            let fade = 1.0 - y * 0.6
+            return rgb(40.0 * fade, 215.0 * fade, 170.0 * fade)
+        }
+    }
+    0
+}
+
+/// A bundle of three spare flares.
+priv fn flares(px: u64, py: u64) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    if y < 0.05 || y > 0.97 { return 0 }
+    for i in 0..3u64 {
+        let cx = -0.34 + i.to_f32() * 0.34
+        let dx = std.f32.abs(x - cx)
+        if dx < 0.13 {
+            if dx > 0.09 { return rgb(60.0, 30.0, 12.0) }
+            if y < 0.2 { return rgb(250.0, 240.0, 215.0) }
+            if y > 0.52 && y < 0.6 { return rgb(60.0, 30.0, 12.0) }
+            return rgb(238.0, 150.0, 40.0)
+        }
+    }
+    0
+}
+
+/// An air tank that restores health.
+priv fn tank(px: u64, py: u64) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    if std.f32.abs(x) < 0.09 && y > -0.3 && y < -0.05 { return rgb(150.0, 156.0, 160.0) }
+    if std.f32.abs(x) < 0.22 && y > -0.36 && y < -0.26 { return rgb(110.0, 116.0, 122.0) }
+    let body = (std.f32.abs(x) < 0.3 && y > 0.2 && y < 0.97) || in_ellipse(x, y, 0.0, 0.2, 0.3, 0.26)
+    if !body { return 0 }
+    if std.f32.abs(x) > 0.24 || y > 0.92 { return rgb(14.0, 50.0, 58.0) }
+    if y > 0.5 && y < 0.62 { return rgb(232.0, 238.0, 236.0) }
+    let shine: f32 = if x > -0.17 && x < -0.08 { 1.45 } else { 1.0 }
+    let k = (0.95 - x * 0.5) * shine
+    rgb(k * 50.0, k * 160.0, k * 172.0)
+}
+
+/// A lamp core: the violet crystal the lift needs.
+priv fn core(px: u64, py: u64, frame: u64) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    let d = std.f32.abs(x) / 0.48 + std.f32.abs(y - 0.1) / 0.74
+    if d >= 1.0 { return 0 }
+    if d > 0.87 { return rgb(60.0, 20.0, 96.0) }
+    if d < 0.26 { return rgb(255.0, 226.0, 255.0) }
+    let lit = (x < 0.0) == (frame == 0)
+    let side: f32 = if lit { 1.0 } else { 0.72 }
+    let half: f32 = if y < 0.1 { 1.0 } else { 0.8 }
+    let k = side * half
+    rgb(k * 196.0, k * 96.0, k * 255.0)
+}
+
+/// The amber marker that stands on the lift pad.
+priv fn beacon(px: u64, py: u64, frame: u64) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    if in_ellipse(x, y, 0.0, 0.84, 0.7, 0.13) && !in_ellipse(x, y, 0.0, 0.84, 0.52, 0.07) {
+        return rgb(255.0, 196.0, 70.0)
+    }
+    if std.f32.abs(x) < 0.12 && y < 0.8 {
+        let band = (py + frame * 4) % 8 < 4
+        if band { return rgb(255.0, 214.0, 110.0) }
+        return rgb(214.0, 136.0, 36.0)
+    }
+    0
+}
+
+/// A flying light: a hot centre, a coloured body and a speckled halo.
+priv fn orb(px: u64, py: u64, frame: u64, r: f32, g: f32, b: f32) -> u32 {
+    let x = unit(px)
+    let y = unit(py)
+    let d = std.f32.sqrt(x * x + y * y)
+    if d < 0.2 { return rgb(255.0, 252.0, 236.0) }
+    if d < 0.42 { return rgb(r, g, b) }
+    let speck = hash(px.to_u32() / 2, py.to_u32() / 2, 7 + frame.to_u32()) % 3 == 0
+    if d < 0.72 && speck { return rgb(r * 0.7, g * 0.7, b * 0.7) }
+    0
+}
+
+/// The colour of pixel (`px`, `py`) of sprite `kind`, or 0 where the sprite is see-through.
+pub fn sprite_pixel(kind: u64, frame: u64, px: u64, py: u64) -> u32 {
+    if kind == SPR_HUSK { return husk(px, py, frame) }
+    if kind == SPR_WISP { return wisp(px, py, frame) }
+    if kind == SPR_FLARES { return flares(px, py) }
+    if kind == SPR_TANK { return tank(px, py) }
+    if kind == SPR_CORE { return core(px, py, frame) }
+    if kind == SPR_BEACON { return beacon(px, py, frame) }
+    if kind == SPR_FLARE { return orb(px, py, frame, 255.0, 170.0, 50.0) }
+    orb(px, py, frame, 70.0, 240.0, 190.0)
+}
+
+/// Paints both frames of every sprite, one after another.
+pub fn paint_sprites() -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(SPR_COUNT * SPR_FRAMES * SPR_AREA)
+    for kind in 0..SPR_COUNT {
+        for frame in 0..SPR_FRAMES {
+            for py in 0..SPR {
+                for px in 0..SPR {
+                    out.push(sprite_pixel(kind, frame, px, py))
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Size of the flare caster picture the diver holds, in pixels.
+pub const CASTER_W: u64 = 132
+pub const CASTER_H: u64 = 104
+/// Where the muzzle sits in that picture.
+pub const CASTER_MUZZLE_X: f32 = 30.0
+pub const CASTER_MUZZLE_Y: f32 = 14.0
+/// The barrel runs from the muzzle down and to the right, toward the diver's hand.
+pub const CASTER_AXIS_X: f32 = 0.461
+pub const CASTER_AXIS_Y: f32 = 0.887
+priv const CASTER_REACH: f32 = 110.0
+
+/// The pieces of the flare caster, each with its own colour.
+@derive(Copy, Eq)
+priv enum Part { Air, Ring, Barrel, Band, Vent, Sight, Bead, Breech, Rail, Frame, Window, Bolt, Lever, Glove, Finger }
+
+/// Which piece covers a point of the caster picture. The caster is a tube seen from behind,
+/// so it is described by distance along the barrel and distance across it.
+priv fn caster_part(x: f32, y: f32) -> Part {
+    let rx = x - CASTER_MUZZLE_X
+    let ry = y - CASTER_MUZZLE_Y
+    let along = rx * CASTER_AXIS_X + ry * CASTER_AXIS_Y
+    let across = rx * CASTER_AXIS_Y - ry * CASTER_AXIS_X
+    let t = along / CASTER_REACH
+    let radius = 7.0 + 15.0 * std.f32.max(0.0, t)
+    let q = across / radius
+    let wide = std.f32.abs(q)
+    // The glove: three fingers curled over the right of the breech, a thumb along its left.
+    for i in 0..3u64 {
+        let knuckle = CASTER_REACH * (0.6 + i.to_f32() * 0.092)
+        if in_ellipse(along, across, knuckle, radius * 0.98, 4.4, 10.5) { return .Finger }
+    }
+    if in_ellipse(along, across, CASTER_REACH * 0.74, radius * -1.3, 14.0, 5.2) { return .Finger }
+    if in_ellipse(along, across, CASTER_REACH * 0.9, radius * 0.55, 21.0, 30.0) { return .Glove }
+    if t < -0.035 { return .Air }
+    if t < 0.045 { return if wide < 1.3 { .Ring } else { .Air } }
+    if t < 0.4 {
+        if t > 0.058 && t < 0.14 && wide < 0.27 {
+            return if t > 0.076 && t < 0.112 && wide < 0.15 { .Bead } else { .Sight }
+        }
+        let banded = (t > 0.15 && t < 0.19) || (t > 0.34 && t < 0.375)
+        if banded { return if wide < 1.1 { .Band } else { .Air } }
+        if wide >= 1.0 { return .Air }
+        let slot = (t - 0.215) / 0.038
+        let in_slot = slot > 0.0 && slot < 3.0 && slot - std.f32.floor(slot) < 0.55
+        if in_slot && q > -0.62 && q < -0.4 { return .Vent }
+        return .Barrel
+    }
+    if t > 0.5 && t < 0.68 && q < -1.34 && q > -1.8 { return .Lever }
+    if wide >= 1.34 { return .Air }
+    let bolt_t = (t - 0.43) * CASTER_REACH
+    let bolt_q = (wide - 1.02) * radius
+    if bolt_t * bolt_t + bolt_q * bolt_q < 5.0 { return .Bolt }
+    if t > 0.47 && t < 0.61 && wide < 0.33 { return .Window }
+    if t > 0.455 && t < 0.625 && wide < 0.42 { return .Frame }
+    if wide < 0.58 { return .Rail }
+    .Breech
+}
+
+/// Parts that sit on top of each other get a dark line where they meet.
+priv fn Part.layer(p: Part) -> u8 {
+    if p == Part.Air { return 0 }
+    if p == Part.Glove { return 2 }
+    if p == Part.Finger { return 3 }
+    if p == Part.Lever { return 4 }
+    1
+}
+
+/// How brightly a round tube catches the light at `q`, from -1 at its left edge to 1 at its right.
+priv fn sheen(q: f32) -> f32 {
+    let off = q + 0.3
+    let glint: f32 = if std.f32.abs(q + 0.4) < 0.07 { 0.24 } else { 0.0 }
+    std.f32.clamp(1.02 - off * off * 0.5 - std.f32.max(0.0, q) * 0.22, 0.34, 1.1) + glint
+}
+
+priv fn caster_pixel(px: u64, py: u64, loaded: bool) -> u32 {
+    let x = px.to_f32() + 0.5
+    let y = py.to_f32() + 0.5
+    let part = caster_part(x, y)
+    if part == Part.Air { return 0 }
+    let here = part.layer()
+    let edge = caster_part(x - 1.0, y).layer() != here || caster_part(x + 1.0, y).layer() != here || caster_part(x, y - 1.0).layer() != here || caster_part(x, y + 1.0).layer() != here
+    if edge { return rgb(16.0, 14.0, 14.0) }
+    let rx = x - CASTER_MUZZLE_X
+    let ry = y - CASTER_MUZZLE_Y
+    let along = rx * CASTER_AXIS_X + ry * CASTER_AXIS_Y
+    let across = rx * CASTER_AXIS_Y - ry * CASTER_AXIS_X
+    let t = along / CASTER_REACH
+    let q = across / (7.0 + 15.0 * std.f32.max(0.0, t))
+    if part == Part.Ring {
+        let k = sheen(q / 1.3)
+        return rgb(k * 246.0, k * 196.0, k * 96.0)
+    }
+    if part == Part.Barrel {
+        // Fine turned grooves along the brass.
+        let groove: f32 = if (along * 0.5 - std.f32.floor(along * 0.5)) < 0.2 { 0.9 } else { 1.0 }
+        let k = sheen(q) * groove
+        return rgb(k * 216.0, k * 158.0, k * 62.0)
+    }
+    if part == Part.Band {
+        let k = sheen(q / 1.1)
+        return rgb(k * 112.0, k * 126.0, k * 136.0)
+    }
+    if part == Part.Vent { return rgb(34.0, 22.0, 12.0) }
+    if part == Part.Sight { return rgb(40.0, 44.0, 50.0) }
+    if part == Part.Bead { return rgb(255.0, 206.0, 96.0) }
+    if part == Part.Breech {
+        let k = sheen(q / 1.34)
+        return rgb(k * 62.0, k * 74.0, k * 88.0)
+    }
+    if part == Part.Rail {
+        let k = 0.92 - q * 0.22
+        return rgb(k * 98.0, k * 112.0, k * 126.0)
+    }
+    if part == Part.Frame { return rgb(22.0, 26.0, 32.0) }
+    if part == Part.Window {
+        if !loaded { return rgb(44.0, 32.0, 28.0) }
+        let core = 1.0 - std.f32.abs(q) * 3.0
+        return rgb(255.0, 168.0 + core * 70.0, 50.0 + core * 120.0)
+    }
+    if part == Part.Bolt { return rgb(176.0, 186.0, 192.0) }
+    if part == Part.Lever {
+        let k: f32 = if q < -1.58 { 0.7 } else { 1.0 }
+        return rgb(k * 132.0, k * 144.0, k * 152.0)
+    }
+    // The diver's glove: lit from the upper left like the brass.
+    let k = std.f32.clamp(1.05 - t * 0.35 - q * 0.16, 0.45, 1.1)
+    if part == Part.Finger { return rgb(k * 46.0, k * 118.0, k * 122.0) }
+    rgb(k * 30.0, k * 84.0, k * 92.0)
+}
+
+/// Paints the flare caster twice: first with an empty chamber, then with a flare loaded.
+pub fn paint_caster() -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(CASTER_W * CASTER_H * 2)
+    for py in 0..CASTER_H {
+        for px in 0..CASTER_W {
+            out.push(caster_pixel(px, py, false))
+        }
+    }
+    for py in 0..CASTER_H {
+        for px in 0..CASTER_W {
+            out.push(caster_pixel(px, py, true))
+        }
+    }
+    out
+}

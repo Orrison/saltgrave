@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb to build and test Saltgrave: Clang, wasm-ld and the Blood compiler.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n==> %s (at %ss)\n' "$1" "$SECONDS"; }
+
+step "System packages"
+missing=()
+command -v clang >/dev/null || missing+=(clang)
+command -v wasm-ld >/dev/null || missing+=(lld)
+if ((${#missing[@]})); then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+fi
+clang_major=$(clang -dumpversion | cut -d. -f1)
+if ((clang_major < 16)); then
+  echo "Blood needs Clang 16 or newer, but this orb has Clang $clang_major" >&2
+  exit 1
+fi
+
+step "Blood compiler"
+tools/install-blood.sh
+sudo ln -sf "$HOME/.blood/bin/blood" /usr/local/bin/blood
+
+step "Test and build"
+blood test
+tools/build.sh
+
+step "Done"
