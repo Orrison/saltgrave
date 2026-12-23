@@ -115,6 +115,12 @@ pub struct Game {
     x: f32
     y: f32
     angle: f32
+    /// How fast the diver is moving, in cells a second.
+    vx: f32
+    vy: f32
+    /// Steps from every cell to the diver, worked out again when they enter cell `trail_at`.
+    trail: Vec<u32>
+    trail_at: u64
     health: i32
     flares: i32
     cores: u32
@@ -153,6 +159,10 @@ pub fn Game.new(seed: u64) -> Game {
         x: 0.0
         y: 0.0
         angle: 0.0
+        vx: 0.0
+        vy: 0.0
+        trail: []
+        trail_at: 0
         health: MAX_HEALTH
         flares: START_FLARES
         cores: 0
@@ -193,6 +203,9 @@ pub fn Game.enter(mut g: Game, depth: u32) {
     g.x = g.level.centre_x(g.level.spawn)
     g.y = g.level.centre_y(g.level.spawn)
     g.angle = g.level.angle
+    g.vx = 0.0
+    g.vy = 0.0
+    g.trail.clear()
     g.health = MAX_HEALTH
     g.flares = std.num.max(g.flares, START_FLARES)
     g.cores = 0
@@ -206,12 +219,14 @@ pub fn Game.enter(mut g: Game, depth: u32) {
     g.mobs.clear()
     g.items.clear()
     g.shots.clear()
+    let r = Rng { state: level_seed(g.seed, depth, 1000) }
     for i in 0..g.level.lairs.len() {
         let lair = g.level.lairs[i]
         let x = g.level.centre_x(lair.at)
         let y = g.level.centre_y(lair.at)
         let timer: f32 = if lair.kind == MobKind.Wisp { 1.0 } else { 0.0 }
-        g.mobs.push(Mob { kind: lair.kind, mode: .Asleep, x, y, hp: g.level.hp[i], timer, flash: 0.0, beat: x + y })
+        let mode: MobMode = if r.chance(g.tune.awake) { .Hunting } else { .Asleep }
+        g.mobs.push(Mob { kind: lair.kind, mode, x, y, hp: g.level.hp[i], timer, flash: 0.0, beat: x + y })
     }
     for i in 0..g.level.caches.len() {
         let c = g.level.caches[i]
@@ -250,6 +265,8 @@ pub fn Game.mobs_left(g: Game) -> u32 {
 }
 
 priv fn Game.walk(mut g: Game, dt: f32, keys: u32) {
+    g.vx = 0.0
+    g.vy = 0.0
     let ahead: f32 = 0.0
     let aside: f32 = 0.0
     if keys & KEY_FORWARD != 0 { ahead += 1.0 }
@@ -262,8 +279,15 @@ priv fn Game.walk(mut g: Game, dt: f32, keys: u32) {
     let s = std.f32.sin(g.angle)
     let mx = (c * ahead - s * aside) * WALK_SPEED * pace * dt
     let my = (s * ahead + c * aside) * WALK_SPEED * pace * dt
-    if !g.blocked(g.x + mx, g.y, BODY) { g.x += mx }
-    if !g.blocked(g.x, g.y + my, BODY) { g.y += my }
+    if dt <= 0.0 { return }
+    if !g.blocked(g.x + mx, g.y, BODY) {
+        g.x += mx
+        g.vx = mx / dt
+    }
+    if !g.blocked(g.x, g.y + my, BODY) {
+        g.y += my
+        g.vy = my / dt
+    }
     g.stride += dt * 9.0
 }
 
@@ -310,8 +334,43 @@ priv fn Game.wound(mut g: Game, amount: i32) -> u32 {
     EV_HURT | EV_DEATH
 }
 
+/// Works out the steps from every cell to the diver, if they have moved to another cell.
+priv fn Game.lay_trail(mut g: Game) {
+    let here = std.f32.floor(g.y).to_u64() * g.level.w + std.f32.floor(g.x).to_u64()
+    if g.trail.len() == g.level.cells.len() && g.trail_at == here { return }
+    g.trail = g.level.steps(here, false)
+    g.trail_at = here
+}
+
+/// The next cell a creature at (`x`, `y`) walks to on the shortest way to the diver, or its own
+/// cell when there is no way.
+priv fn Game.next_cell(g: Game, x: f32, y: f32) -> u64 {
+    let at = std.f32.floor(y).to_u64() * g.level.w + std.f32.floor(x).to_u64()
+    let best = at
+    // The border is always wall, so an open cell has all four neighbours.
+    let around: [u64; 4] = [at - 1, at + 1, at - g.level.w, at + g.level.w]
+    for next in around {
+        if g.trail[next] < g.trail[best] { best = next }
+    }
+    best
+}
+
+/// Wakes the creatures sleeping within earshot of (`x`, `y`).
+priv fn Game.rouse(mut g: Game, x: f32, y: f32) {
+    let far = g.tune.shout * g.tune.shout
+    for i in 0..g.mobs.len() {
+        let m = g.mobs[i]
+        let dx = m.x - x
+        let dy = m.y - y
+        if m.mode != MobMode.Asleep || dx * dx + dy * dy >= far { continue }
+        m.mode = .Hunting
+        g.mobs[i] = m
+    }
+}
+
 priv fn Game.move_mobs(mut g: Game, dt: f32) -> u32 {
     let events: u32 = 0
+    if g.tune.paths { g.lay_trail() }
     for i in 0..g.mobs.len() {
         let m = g.mobs[i]
         m.flash = std.f32.max(0.0, m.flash - dt)
@@ -325,11 +384,21 @@ priv fn Game.move_mobs(mut g: Game, dt: f32) -> u32 {
             if dist < g.tune.wake && g.level.sees(m.x, m.y, g.x, g.y) {
                 m.mode = .Hunting
                 events |= EV_WAKE
+                g.rouse(m.x, m.y)
             }
         } else if m.mode == MobMode.Hunting && dist > 0.01 {
             m.timer = std.f32.max(0.0, m.timer - dt)
             let ux = dx / dist
             let uy = dy / dist
+            let lost = g.tune.paths && !g.level.sees(m.x, m.y, g.x, g.y)
+            if lost {
+                let next = g.next_cell(m.x, m.y)
+                let nx = g.level.centre_x(next) - m.x
+                let ny = g.level.centre_y(next) - m.y
+                let way = std.f32.max(0.01, std.f32.sqrt(nx * nx + ny * ny))
+                ux = nx / way
+                uy = ny / way
+            }
             if m.kind == MobKind.Husk {
                 if dist > 0.7 { m = g.shove(m, ux * 1.5 * g.tune.speed * dt, uy * 1.5 * g.tune.speed * dt) }
                 if dist < 0.85 && m.timer == 0.0 {
@@ -337,10 +406,17 @@ priv fn Game.move_mobs(mut g: Game, dt: f32) -> u32 {
                     events |= g.wound(12)
                 }
             } else {
-                let drift: f32 = if dist > 3.6 { 1.9 } else if dist < 2.2 { -1.4 } else { 0.0 }
+                let drift: f32 = if lost || dist > 3.6 { 1.9 } else if dist < 2.2 { -1.4 } else { 0.0 }
                 m = g.shove(m, ux * drift * g.tune.speed * dt, uy * drift * g.tune.speed * dt)
                 if m.timer == 0.0 && dist < 8.0 && g.level.sees(m.x, m.y, g.x, g.y) {
                     m.timer = 1.7 * g.tune.reload
+                    // Deeper wisps aim where the diver is heading.
+                    let ahead = dist / g.tune.bolt * g.tune.lead
+                    let ax = dx + g.vx * ahead
+                    let ay = dy + g.vy * ahead
+                    let aim = std.f32.max(0.01, std.f32.sqrt(ax * ax + ay * ay))
+                    ux = ax / aim
+                    uy = ay / aim
                     g.shots.push(Shot { x: m.x + ux * 0.3, y: m.y + uy * 0.3, dx: ux * g.tune.bolt, dy: uy * g.tune.bolt, mine: false, live: true })
                     events |= EV_BOLT
                 }

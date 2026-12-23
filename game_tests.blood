@@ -203,3 +203,46 @@ test "escaping a level lets the diver go down to a harder one with fresh air" {
     assert g.health == MAX_HEALTH && g.flares == START_FLARES && g.cores == 0
     assert g.level.w != 24 && g.mobs.len() == g.level.lairs.len()
 }
+
+/// Level 1's map with one creature in it, hunting with the wits of level `depth`.
+priv fn lone_hunter(kind: MobKind, x: f32, y: f32, depth: u32) -> Game {
+    let g = empty_mine()
+    g.tune = tuning(depth)
+    g.mobs.push(Mob { kind, mode: .Hunting, x, y, hp: 3, timer: 0.0, flash: 0.0, beat: 0.0 })
+    g
+}
+
+test "from level 4 a husk walks round the walls to the diver" {
+    // The start room's east wall stands between them; the only way in is from the south.
+    let near = lone_hunter(.Husk, 8.5, 1.5, 3)
+    assert run(mut near, 60 * 30, 0) & EV_HURT == 0
+    let deep = lone_hunter(.Husk, 8.5, 1.5, 4)
+    assert run(mut deep, 60 * 30, 0) & EV_HURT != 0
+}
+
+test "deep wisps aim ahead of a moving diver" {
+    let aims: [u32; 2] = [1, 20]
+    for depth in aims {
+        let g = lone_hunter(.Wisp, 4.5, 3.5, depth)
+        g.y = 3.5
+        g.angle = std.f32.HALF_PI
+        let _ = g.step(1.0 / 60.0, KEY_FORWARD, 0.0)
+        assert g.shots.len() == 1
+        // The diver has moved a hair, so an unled bolt is almost level.
+        assert (g.shots[0].dy > 1.0) == (depth == 20)
+    }
+}
+
+test "from level 3 a waking creature rouses its neighbours" {
+    let depths: [u32; 2] = [2, 3]
+    for depth in depths {
+        let g = empty_mine()
+        g.tune = tuning(depth)
+        g.mobs.push(Mob { kind: .Husk, mode: .Asleep, x: 4.5, y: 1.5, hp: 3, timer: 0.0, flash: 0.0, beat: 0.0 })
+        // Out of the diver's sight, behind the east wall.
+        g.mobs.push(Mob { kind: .Husk, mode: .Asleep, x: 7.5, y: 1.5, hp: 3, timer: 0.0, flash: 0.0, beat: 0.0 })
+        let _ = run(mut g, 1, 0)
+        assert g.mobs[0].mode == MobMode.Hunting
+        assert (g.mobs[1].mode == MobMode.Hunting) == (depth == 3)
+    }
+}
