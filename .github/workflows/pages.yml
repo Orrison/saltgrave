@@ -18,12 +18,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Install Clang, wasm-ld and Blood
+      # Blood's WebAssembly output needs LLVM 19 or newer; the runner's default Clang is older.
+      - name: Install Clang 19, wasm-ld and Blood
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends clang lld
+          sudo apt-get install -y -qq --no-install-recommends clang-19 lld-19
           tools/install-blood.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=wasm-ld-19" >> "$GITHUB_ENV"
       - name: Check, lint and test
         run: |
           blood check

@@ -23,7 +23,7 @@ by arithmetic when a game opens, so there are no image files.
 
 ## Build and run
 
-Needs Clang 16 or newer and `wasm-ld`. `tools/install-blood.sh` installs the Blood version the
+Needs Clang 19 or newer and `wasm-ld`. `tools/install-blood.sh` installs the Blood version the
 game is built with.
 
 ```sh

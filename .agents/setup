@@ -14,8 +14,8 @@ if ((${#missing[@]})); then
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
 fi
 clang_major=$(clang -dumpversion | cut -d. -f1)
-if ((clang_major < 16)); then
-  echo "Blood needs Clang 16 or newer, but this orb has Clang $clang_major" >&2
+if ((clang_major < 19)); then
+  echo "Blood's WebAssembly output needs Clang 19 or newer, but this orb has Clang $clang_major" >&2
   exit 1
 fi
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the Blood compiler version Saltgrave is built with into ~/.blood, unless it is
-# already there. Blood also needs Clang 16 or newer and wasm-ld on PATH.
+# already there. Blood also needs Clang 19 or newer and wasm-ld on PATH; BLOOD_CC and
+# BLOOD_WASM_LD name them when they are not called clang and wasm-ld.
 set -euo pipefail
 
 BLOOD_VERSION=0.0.19
