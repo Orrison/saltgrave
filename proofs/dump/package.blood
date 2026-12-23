@@ -1,0 +1,5 @@
+Package {
+    name: "saltgrave"
+    entry: "saltgrave.main"
+    caps: [.Env, .Stdio]
+}

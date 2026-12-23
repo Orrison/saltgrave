@@ -48,6 +48,23 @@ python3 -m http.server 8000 --directory web
 
 Then open http://localhost:8000.
 
+## Proofs that levels can be beaten
+
+`proofs/` holds a copy of the level checker (`Level.faults` in `level.blood`) written in
+[Lean 4](https://lean-lang.org), with proofs that Lean checks by machine. They show that the
+checker accepts a level exactly when it keeps every rule in `proofs/Saltgrave/Rules.lean`, and that
+in such a level the diver can always go on to collect every lamp core and walk to the lift,
+wherever they have been. The proofs are about walking and about where things start: they say
+nothing about winning fights, or about creatures that arrive in waves. They cover the Lean copy, so
+`check.sh` also runs both checkers on thousands of levels, many broken on purpose, and fails if
+they ever disagree. After changing a rule in `level.blood`, change the Lean copy to match. Needs
+[elan](https://github.com/leanprover/elan), which fetches the right Lean, and the tools above.
+
+```sh
+proofs/check.sh        # check the proofs, then compare the checkers on about 7,000 levels
+proofs/check.sh 5000   # the same with ten times as many levels
+```
+
 ## Drawing new art
 
 `tools/art/assets.json` describes each item and tile with a prompt and a seed.

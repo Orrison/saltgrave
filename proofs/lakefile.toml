@@ -1,0 +1,9 @@
+name = "saltgrave-proofs"
+defaultTargets = ["Saltgrave", "crosscheck"]
+
+[[lean_lib]]
+name = "Saltgrave"
+
+[[lean_exe]]
+name = "crosscheck"
+root = "CrossCheck"
