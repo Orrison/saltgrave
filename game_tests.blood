@@ -45,6 +45,7 @@ test "the painted pictures unpack whole, with something in every frame" {
     for frame in 0..SPR_FRAMES * 5 {
         assert solid(g.sprites, frame, SPR_AREA) > 1500
     }
+    assert unpack(beacon_packed()).len() == SPR_FRAMES * SPR_AREA
     // Every wall and floor picture but the lift door's comes from a painted tile.
     for kind in 0..TEX_COUNT {
         if kind == TEX_LIFT { continue }

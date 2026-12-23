@@ -12,6 +12,19 @@
     "seed": 1,
     "pulse": true
   },
+  "rope": {
+    "prompt": "front view of one very thick braided hoist rope hanging down from above into a neat round coil of rope on the ground, small glowing amber brass lantern tied to the rope halfway up, single object in the center, game item icon, painterly, plain flat grey background",
+    "seed": 1
+  },
+  "lantern": {
+    "prompt": "front view of a small old brass miner's lantern with glowing amber glass and a round carrying ring on top, single object in the center, game item icon, painterly, isolated on a plain black background",
+    "seed": 1
+  },
+  "shaft": {
+    "prompt": "overhead view of a circular well opening, black empty hole in the middle, thick ring of old timber and iron bolts around it, centered, game asset, painterly, plain flat grey background",
+    "seed": 4,
+    "tile": false
+  },
   "salt": {
     "prompt": "seamless tileable texture, rough grey-blue rock salt cave wall, pale crystal flecks, thin cracks, flat even lighting, game texture",
     "seed": 1

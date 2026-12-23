@@ -9,9 +9,9 @@ until 31, and from level 36 the mine never ends.
 **Play it at https://orrison.github.io/saltgrave/**
 
 The engine is a grid raycaster that draws into a 320 by 200 pixel buffer. The flare caster, the
-creatures, the items and the wall and floor tiles are painted pictures packed into the game
-itself, so the page loads no image files; only the lift door, the beacon and the flying flares
-are still painted by arithmetic. The items and tiles were drawn with open image models from
+creatures, the items, the exit shaft and the wall and floor tiles are painted pictures packed into the game
+itself, so the page loads no image files; only the lift door and the flying flares
+are still painted by arithmetic. The items, exit and tiles were drawn with open image models from
 Hugging Face by `tools/art/`. The music, "Brine
 Hymn", and every sound effect are composed in Blood with its `audio` package.
 

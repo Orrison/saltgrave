@@ -127,8 +127,16 @@ const PICTURES = [
     size: [128, 128],
     anchor: 'center',
   },
+  {
+    name: 'BEACON',
+    about: 'The rope down the exit shaft with its lantern: two frames, the second glowing brighter.',
+    file: 'beacon.png',
+    frames: [[0, 0, 512, 512], [512, 0, 512, 512]],
+    size: [128, 128],
+    anchor: 'bottom',
+  },
   // Walls, floor and roof: each already 64 pixels square and tiling, from tools/art/process.py.
-  ...['salt', 'timber', 'bulkhead', 'vein', 'floor', 'roof'].map((name) => ({
+  ...['salt', 'timber', 'bulkhead', 'vein', 'floor', 'roof', 'shaft'].map((name) => ({
     name: name.toUpperCase(),
     about: `The ${name} picture for walls, floor or roof: one 64 pixel tile.`,
     file: `${name}.png`,

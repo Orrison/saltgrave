@@ -63,6 +63,37 @@ priv fn light_at(dist: f32, boost: f32, look: Theme) -> u32 {
     (std.f32.clamp(l, 0.0, 1.0) * 256.0).to_u32()
 }
 
+/// The exit shaft in the lift pad's cell: the radius of its hole and of the timber collar around
+/// it, in cells, as the shaft picture shows them.
+priv const HOLE: f32 = 0.375
+priv const COLLAR: f32 = 0.46
+
+/// The colour at (`dx`, `dy`) from the middle of the lift pad, or 0 outside the shaft's collar.
+/// `dist` is how far away that point of the floor is. Through the hole the line of sight carries
+/// on down to the rock lining the shaft, which darkens to black.
+priv fn Game.shaft(g: Game, dx: f32, dy: f32, dist: f32, light: u32) -> u32 {
+    let from = dx * dx + dy * dy
+    if from > COLLAR * COLLAR { return 0 }
+    if from > HOLE * HOLE {
+        let u = ((dx + 0.5) * 64.0).to_u64()
+        let v = ((dy + 0.5) * 64.0).to_u64()
+        // The lantern keeps the collar in sight however murky the water is.
+        return lit(g.textures[TEX_SHAFT * TEX_AREA + v * TEX + u], std.num.max(light, 150), g.look)
+    }
+    let vx = (g.level.centre_x(g.level.pad) + dx - g.x) / dist
+    let vy = (g.level.centre_y(g.level.pad) + dy - g.y) / dist
+    let speed = vx * vx + vy * vy
+    let along = dx * vx + dy * vy
+    let far = (std.f32.sqrt(along * along + speed * (HOLE * HOLE - from)) - along) / speed
+    let down = 0.5 * far / dist
+    // The picture wraps twice around the shaft.
+    let turn = std.f32.atan2(dy + vy * far, dx + vx * far) / std.f32.PI + 1.0
+    let u = ((turn * 64.0).to_i32() & 63).to_u64()
+    let v = ((down * 64.0).to_i32() & 63).to_u64()
+    let keep = (std.f32.max(0.0, 0.6 - down * 2.2) * 256.0).to_u32()
+    mix(g.textures[TEX_SALT * TEX_AREA + v * TEX + u], keep, 2, 3, 4)
+}
+
 priv fn Game.draw_ground(g: Game, mut fb: [u32], boost: f32) {
     let dir_x = std.f32.cos(g.angle)
     let dir_y = std.f32.sin(g.angle)
@@ -71,6 +102,8 @@ priv fn Game.draw_ground(g: Game, mut fb: [u32], boost: f32) {
     let half = VIEW_H / 2
     let floor_base = TEX_FLOOR * TEX_AREA
     let roof_base = TEX_ROOF * TEX_AREA
+    let pad_x = g.level.centre_x(g.level.pad)
+    let pad_y = g.level.centre_y(g.level.pad)
     for row in 0..half {
         let dist = 0.5 * SCALE / (row.to_f32() + 0.5)
         let light = light_at(dist, boost, g.look)
@@ -84,7 +117,10 @@ priv fn Game.draw_ground(g: Game, mut fb: [u32], boost: f32) {
             let tu = ((wx * 64.0).to_i32() & 63).to_u64()
             let tv = ((wy * 64.0).to_i32() & 63).to_u64()
             let at = tv * TEX + tu
-            fb[floor_row + col] = lit(g.textures[floor_base + at], light, g.look)
+            let hole: u32 = if std.f32.abs(wx - pad_x) < COLLAR && std.f32.abs(wy - pad_y) < COLLAR {
+                g.shaft(wx - pad_x, wy - pad_y, dist, light)
+            } else { 0 }
+            fb[floor_row + col] = if hole != 0 { hole } else { lit(g.textures[floor_base + at], light, g.look) }
             fb[roof_row + col] = lit(g.textures[roof_base + at], light, g.look)
             wx += step_x
             wy += step_y
@@ -209,7 +245,8 @@ priv fn Game.post_all(mut g: Game) {
             let hover = 0.42 + std.f32.sin(g.clock * 3.0 + it.x) * 0.05
             g.post(it.x, it.y, SPR_CORE, blink, 0.5, hover, true, false, 0.0)
         } else {
-            g.post(it.x, it.y, SPR_BEACON, blink, 0.9, 0.45, true, false, 0.0)
+            // From the roof to a fifth of a cell below the floor.
+            g.post(it.x, it.y, SPR_BEACON, blink, 1.2, 0.4, true, false, 0.0)
         }
     }
     for i in 0..g.shots.len() {
@@ -239,6 +276,9 @@ priv fn Game.draw_bills(g: Game, mut fb: [u32], boost: f32) {
         let x1 = std.num.min(VIEW_W, std.f32.max(0.0, left + size).to_u64() + 1)
         let y0 = std.f32.max(0.0, top).to_u64()
         let y1 = std.num.min(VIEW_H, std.f32.max(0.0, top + size).to_u64() + 1)
+        // Only the exit rope reaches below the floor, where the near edge of its shaft hides it.
+        let near = b.depth * (1.0 - HOLE / std.f32.hypot(b.depth, b.side * FOV))
+        if near > 0.5 { y1 = std.num.min(y1, (HORIZON + 0.5 * SCALE / near).to_u64()) }
         let light = light_at(b.depth, boost, g.look)
         let gone = (b.melt * 256.0).to_u32()
         for x in x0..x1 {

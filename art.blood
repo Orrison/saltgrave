@@ -7,7 +7,7 @@ namespace saltgrave
 pub const TEX: u64 = 64
 pub const TEX_AREA: u64 = 4096
 /// Wall and floor pictures, in the order of the `TEX_*` constants.
-pub const TEX_COUNT: u64 = 7
+pub const TEX_COUNT: u64 = 8
 
 pub const TEX_SALT: u64 = 0
 pub const TEX_TIMBER: u64 = 1
@@ -16,6 +16,8 @@ pub const TEX_VEIN: u64 = 3
 pub const TEX_LIFT: u64 = 4
 pub const TEX_FLOOR: u64 = 5
 pub const TEX_ROOF: u64 = 6
+/// The timber collar around the exit shaft, seen from above; never a wall.
+pub const TEX_SHAFT: u64 = 7
 
 /// Side of a square creature or item picture, in pixels.
 pub const SPR: u64 = 128
@@ -184,6 +186,7 @@ priv fn texture_packed(kind: u64) -> str {
     if kind == TEX_VEIN { return vein_packed() }
     if kind == TEX_FLOOR { return floor_packed() }
     if kind == TEX_ROOF { return roof_packed() }
+    if kind == TEX_SHAFT { return shaft_packed() }
     ""
 }
 
@@ -265,7 +268,7 @@ priv fn core(px: u64, py: u64, frame: u64) -> u32 {
     rgb(k * 196.0, k * 96.0, k * 255.0)
 }
 
-/// The amber marker that stands on the lift pad.
+/// The amber marker on the lift pad, shown if the painted exit rope fails to unpack.
 priv fn beacon(px: u64, py: u64, frame: u64) -> u32 {
     let x = unit(px)
     let y = unit(py)
@@ -336,6 +339,7 @@ priv fn sprite_packed(kind: u64) -> str {
     if kind == SPR_FLARES { return flares_packed() }
     if kind == SPR_TANK { return tank_packed() }
     if kind == SPR_CORE { return core_packed() }
+    if kind == SPR_BEACON { return beacon_packed() }
     if kind == SPR_CLUTCH { return clutch_packed() }
     if kind == SPR_WARDEN { return warden_packed() }
     if kind == SPR_FALSECORE { return falsecore_packed() }
