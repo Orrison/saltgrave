@@ -135,6 +135,31 @@ const PICTURES = [
     size: [128, 128],
     anchor: 'bottom',
   },
+  // The player's view: each already at the size it is shown, from tools/art/process.py.
+  {
+    name: 'GEM',
+    about: 'A lamp core on the gauges: two frames, held and then still missing.',
+    file: 'gem.png',
+    frames: [[0, 0, 11, 19], [11, 0, 11, 19]],
+    size: [11, 19],
+    anchor: 'fit',
+  },
+  {
+    name: 'SHELL',
+    about: 'A flare on the gauges: two frames, the second for when none are left.',
+    file: 'shell.png',
+    frames: [[0, 0, 10, 19], [10, 0, 10, 19]],
+    size: [10, 19],
+    anchor: 'fit',
+  },
+  {
+    name: 'GAUGE',
+    about: 'The empty frame of the health bar.',
+    file: 'gauge.png',
+    frames: [[0, 0, 72, 14]],
+    size: [72, 14],
+    anchor: 'fit',
+  },
   // Walls, floor and roof: each already 64 pixels square and tiling, from tools/art/process.py.
   ...['salt', 'timber', 'bulkhead', 'vein', 'floor', 'roof', 'shaft'].map((name) => ({
     name: name.toUpperCase(),

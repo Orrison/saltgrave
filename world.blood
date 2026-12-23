@@ -179,6 +179,10 @@ pub struct Game {
     textures: Vec<u32>
     sprites: Vec<u32>
     caster: Vec<u32>
+    /// The pictures on the gauges: a lamp core, a flare and the health bar's frame.
+    gem: Vec<u32>
+    shell: Vec<u32>
+    gauge: Vec<u32>
     /// How far away the wall in each screen column is.
     reach: Vec<f32>
     bills: Vec<Bill>
@@ -226,6 +230,9 @@ pub fn Game.new(seed: u64) -> Game {
         textures: []
         sprites: paint_sprites()
         caster: paint_caster()
+        gem: unpack(gem_packed())
+        shell: unpack(shell_packed())
+        gauge: unpack(gauge_packed())
         reach: []
         bills: []
         menu_button: false

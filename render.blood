@@ -19,8 +19,11 @@ pub const MENU_REACH: f32 = 30.0
 priv const WHITE: u32 = 0xFFFFFFFF
 priv const INK: u32 = 0xFF100C08
 
-/// Digits 0 to 9 as 3 by 5 dot patterns, top row in the highest bits.
-priv const DIGITS: [u32; 10] = [0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF]
+/// Digits 0 to 9, six dots wide and ten high, top row in the highest bits.
+priv const DIGITS: [u64; 10] = [
+    0x7BFCF3CF3CF3FDE, 0x31CF0C30C30CFFF, 0x7BFCC318C630FFF, 0x7BFCC338E0F3FDE, 0x18E7B6DBFFC6186,
+    0xFFFC3EFC30F3FDE, 0x39EC3EFF3CF3FDE, 0xFFF0C618C318618, 0x7BFCF379ECF3FDE, 0x7BFCF3FDF0C379C
+]
 
 /// The printable characters from space to `~`, five dots wide and seven high, top row in the
 /// highest bits. They are the public-domain X11 "5x7" fixed font.
@@ -314,19 +317,40 @@ priv fn fill(mut fb: [u32], x: i32, y: i32, w: i32, h: i32, colour: u32) {
     }
 }
 
-/// Draws a whole number with its top-left corner at (`x`, `y`), in dots two pixels wide.
-priv fn number(mut fb: [u32], x: i32, y: i32, value: i32, colour: u32) {
+/// Draws a whole number with its top-left corner at (`x`, `y`), shaded from pale at the top to
+/// gold at the foot like the brass around the gauges, with a dark edge so it reads on any wall.
+priv fn number(mut fb: [u32], x: i32, y: i32, value: i32) {
     let n = std.num.max(0, value).to_u64()
     let count: i32 = if n >= 100 { 3 } else if n >= 10 { 2 } else { 1 }
-    let rest = n
-    for place in 0..count {
-        let glyph = DIGITS[rest % 10]
-        rest /= 10
-        let gx = x + (count - 1 - place) * 8
-        for bit in 0..15u32 {
-            if (glyph >> (14 - bit)) & 1 == 0 { continue }
-            let cell = bit.to_i32()
-            fill(mut fb, gx + (cell % 3) * 2, y + (cell / 3) * 2, 2, 2, colour)
+    // Every digit's edge goes down first, so none covers its neighbour.
+    for edge in [true, false] {
+        let rest = n
+        for place in 0..count {
+            let glyph = DIGITS[rest % 10]
+            rest /= 10
+            let gx = x + (count - 1 - place) * 8
+            for dot in 0..60i32 {
+                if (glyph >> (59 - dot).to_u64()) & 1 == 0 { continue }
+                let dx = gx + dot % 6
+                let row = dot / 6
+                if edge {
+                    fill(mut fb, dx - 1, y + row - 1, 3, 3, INK)
+                } else {
+                    let k = row.to_f32()
+                    fill(mut fb, dx, y + row, 1, 1, rgb(255.0 - k * 2.0, 250.0 - k * 9.0, 226.0 - k * 17.0))
+                }
+            }
+        }
+    }
+}
+
+/// Draws a `w` by `h` picture with its top-left corner at (`x`, `y`); `frame` picks which of the
+/// frames in `pic`.
+priv fn stamp(mut fb: [u32], pic: [u32], frame: u64, w: u64, h: u64, x: i32, y: i32) {
+    for py in 0..h {
+        for px in 0..w {
+            let colour = pic[(frame * h + py) * w + px]
+            if colour != 0 { fill(mut fb, x + px.to_i32(), y + py.to_i32(), 1, 1, colour) }
         }
     }
 }
@@ -407,33 +431,32 @@ priv fn caption(mut fb: [u32], y: i32, line: str, colour: u32) {
 priv fn Game.draw_gauges(g: Game, mut fb: [u32]) {
     // Sight.
     fill(mut fb, 159, 99, 2, 2, WHITE)
-    // Air, bottom left.
-    fill(mut fb, 7, 185, 66, 10, INK)
-    let air = std.num.max(0, g.health) * 62 / MAX_HEALTH
-    let air_colour: u32 = if g.health > 30 { rgb(60.0, 200.0, 190.0) } else { rgb(240.0, 90.0, 50.0) }
-    fill(mut fb, 9, 187, air, 6, air_colour)
-    number(mut fb, 78, 185, g.health, WHITE)
+    // Air, bottom left: liquid in a brass frame, lit from above, with a bright leading edge.
+    stamp(mut fb, g.gauge, 0, GAUGE_W, GAUGE_H, 6, 183)
+    let air = std.num.max(0, g.health) * 60 / MAX_HEALTH
+    if g.health > 0 && air == 0 { air = 1 }
+    for row in 0..6i32 {
+        let k: f32 = if row == 1 { 1.35 } else { 1.12 - row.to_f32() * 0.12 }
+        let colour: u32 = if g.health > 30 { rgb(50.0 * k, 196.0 * k, 186.0 * k) } else { rgb(236.0 * k, 84.0 * k, 44.0 * k) }
+        fill(mut fb, 12, 187 + row, air, 1, colour)
+    }
+    let shine: u32 = if g.health > 30 { rgb(190.0, 255.0, 244.0) } else { rgb(255.0, 206.0, 150.0) }
+    if air > 0 { fill(mut fb, 11 + air, 187, 1, 6, shine) }
+    number(mut fb, 82, 185, g.health)
     // Flares, bottom right, on a dark plate so they read over the caster.
-    fill(mut fb, 280, 183, 30, 14, INK)
-    let flare_colour: u32 = if g.flares > 0 { rgb(255.0, 180.0, 60.0) } else { rgb(150.0, 70.0, 50.0) }
-    fill(mut fb, 283, 185, 4, 10, flare_colour)
-    fill(mut fb, 283, 185, 4, 3, WHITE)
-    number(mut fb, 292, 185, g.flares, WHITE)
+    fill(mut fb, 274, 181, 36, 17, INK)
+    stamp(mut fb, g.shell, if g.flares > 0 { 0 } else { 1 }, SHELL_W, SHELL_H, 277, 180)
+    number(mut fb, 292, 185, g.flares)
     // The menu button takes the corner on a phone, and the lamp cores move over for it.
     let shift: i32 = if g.menu_button { MENU_SIDE + MENU_GAP } else { 0 }
     if g.menu_button {
         fill(mut fb, MENU_GAP, MENU_GAP, MENU_SIDE, MENU_SIDE, INK)
         for bar in 0..3i32 { fill(mut fb, MENU_GAP + 4, MENU_GAP + 4 + bar * 5, MENU_SIDE - 8, 2, WHITE) }
     }
-    // Lamp cores, top left: one diamond each, filled once collected.
+    // Lamp cores, top left: a gem for each one held and an empty setting for each still missing.
     for i in 0..g.cores_total {
-        let cx = 13 + shift + i.to_i32() * 16
-        let held = i < g.cores
-        for dy in -6..7i32 {
-            let half = 5 - std.i32.abs(dy) * 5 / 6
-            let colour: u32 = if held { rgb(206.0, 110.0, 255.0) } else { rgb(50.0, 34.0, 70.0) }
-            fill(mut fb, cx - half, 13 + dy, half * 2 + 1, 1, colour)
-        }
+        let left = 8 + shift + i.to_i32() * 16
+        stamp(mut fb, g.gem, if i < g.cores { 0 } else { 1 }, GEM_W, GEM_H, left, 4)
     }
 }
 

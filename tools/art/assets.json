@@ -12,6 +12,20 @@
     "seed": 1,
     "pulse": true
   },
+  "gem": {
+    "prompt": "a glowing violet crystal gem held between two brass claws, one above and one below, bright white light inside, one object, cartoon game item, thick outline, painterly, plain flat grey background",
+    "seed": 3,
+    "outline": [[502, 128], [709, 353], [709, 637], [688, 655], [682, 739], [507, 893], [336, 739], [330, 655], [300, 643], [300, 343]]
+  },
+  "shell": {
+    "prompt": "a single red shotgun shell with a shiny brass base, short and fat, standing upright, one object, cartoon game item, thick outline, painterly, plain flat grey background",
+    "seed": 5,
+    "outline": [[312, 148], [348, 115], [430, 97], [512, 92], [594, 97], [676, 115], [712, 148], [714, 865], [676, 893], [594, 907], [512, 911], [430, 907], [348, 893], [312, 865]]
+  },
+  "gauge": {
+    "prompt": "a long narrow horizontal brass frame with riveted corners around an empty black slot, game health bar, one object, cartoon game item, thick outline, painterly, front view, plain flat grey background",
+    "seed": 2
+  },
   "rope": {
     "prompt": "front view of one very thick braided hoist rope hanging down from above into a neat round coil of rope on the ground, small glowing amber brass lantern tied to the rope halfway up, single object in the center, game item icon, painterly, plain flat grey background",
     "seed": 1

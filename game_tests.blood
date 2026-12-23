@@ -46,6 +46,9 @@ test "the painted pictures unpack whole, with something in every frame" {
         assert solid(g.sprites, frame, SPR_AREA) > 1500
     }
     assert unpack(beacon_packed()).len() == SPR_FRAMES * SPR_AREA
+    // The gauges index their pictures without checking, so each must be whole.
+    assert g.gem.len() == GEM_W * GEM_H * 2 && g.shell.len() == SHELL_W * SHELL_H * 2
+    assert g.gauge.len() == GAUGE_W * GAUGE_H
     // Every wall and floor picture but the lift door's comes from a painted tile.
     for kind in 0..TEX_COUNT {
         if kind == TEX_LIFT { continue }
