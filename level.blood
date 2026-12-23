@@ -260,8 +260,10 @@ pub fn Level.cores(l: Level) -> u32 {
 /// it; no creature starts in the diver's room, within `SAFE_STEPS` or `SAFE_GAP` of the diver, or
 /// in sight of the diver within `SAFE_SIGHT`; every creature and pickup stands alone on floor the diver can
 /// reach, outside the lift room; and the flares lying in the level, with those the diver starts
-/// with, are enough to burn every creature that starts in it, and whatever comes out of them,
-/// without waiting for the caster to refill.
+/// with, add up to at least one for every hit it takes to burn the creatures that start in it and
+/// whatever comes out of them. That counts every bundle in full: a diver who picks one up while
+/// holding more than `MAX_FLARES - BUNDLE_FLARES` loses the rest of it, and may have to wait for
+/// the caster to refill.
 pub fn Level.faults(l: Level) -> u32 {
     if l.w < 3 || l.h < 3 || l.w > MAX_SIDE || l.h > MAX_SIDE || l.cells.len() != l.w * l.h {
         return FAULT_SHAPE
