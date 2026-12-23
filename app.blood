@@ -1,0 +1,332 @@
+/// Everything around the rules that a page would otherwise have to decide: what each key, mouse
+/// move and touch does, when the game is paused, what the menu says, and which sounds and how
+/// much music to play. The page only passes events in and shows or plays what comes out.
+namespace saltgrave
+
+/// Radians the view turns for each pixel the mouse moves, and each pixel a finger drags.
+priv const MOUSE_TURN: f32 = 0.0026
+priv const TOUCH_TURN: f32 = 0.008
+/// How far a thumb slides before it steers, in pixels.
+priv const STICK_DEADZONE: f32 = 14.0
+/// How long a tap holds the trigger at least, in seconds, so one shorter than a frame still fires.
+priv const TAP_SECONDS: f32 = 0.08
+priv const MOVE_KEYS: u32 = 15
+
+/// What the page found out about the browser, as bits of `App.open`'s `clues`.
+pub const CLUE_COARSE: u32 = 1
+pub const CLUE_MULTITOUCH: u32 = 2
+pub const CLUE_INSTALLED: u32 = 4
+/// The browser has offered to install the game itself.
+pub const CLUE_PROMPT: u32 = 8
+
+/// music.mp3 holds the 16-bar loop at 70 beats a minute with half a second of wrapped sound on
+/// each side, so it loops between these points whatever silence the encoder added.
+priv const MUSIC_PAD: f32 = 0.5
+priv const MUSIC_LOOP: f32 = 54.857143
+priv const MUSIC_VOLUME: f32 = 0.55
+
+/// The sound files, in the order of the `EV_*` bits, and how loud each plays.
+priv const SOUNDS: str = "fire dry impact mob-hit mob-down hurt pickup core door wake bolt win death"
+pub const SOUND_COUNT: u64 = 13
+priv const VOLUMES: [f32; 13] = [0.75, 0.8, 0.7, 0.8, 0.8, 0.8, 0.8, 0.8, 0.9, 0.9, 0.7, 0.9, 0.9]
+
+/// Typed into the menu, this unlocks the admin tools. Anyone who reads the source can find it, so
+/// it only keeps the tools out of players' way.
+priv const ADMIN_CODE: str = "bloodiscool"
+
+/// What the menu is showing, or that a dive is under way.
+@derive(Copy, Eq)
+pub enum Screen { Title, Diving, Paused, Drowned, Landing, Surfaced }
+
+/// A finger on the view. One on the left half steers; one on the right turns or fires.
+@derive(Copy)
+priv struct Finger {
+    id: i32
+    stick: bool
+    x: f32
+    y: f32
+    dragged: bool
+}
+
+/// A game and everything the player's device is doing to it.
+pub struct App {
+    game: Game
+    screen: Screen
+    /// The level a new run starts at: 1, unless an admin has jumped to another.
+    first: u32
+    /// Whether the admin tools are unlocked.
+    admin: bool
+    /// How many levels the last finished run cleared.
+    cleared: u32
+    keys: u32
+    turn: f32
+    tap: f32
+    fingers: Vec<Finger>
+    /// When the last tick ran, in milliseconds.
+    last: f64
+    /// Sounds waiting for the page to play, as `EV_*` bits.
+    sounds: u32
+    music: bool
+    agent: str
+    clues: u32
+}
+
+/// Opens the game at its title screen. `agent` is the browser's user agent text.
+pub fn App.open(seed: u64, agent: str, clues: u32) -> App {
+    App {
+        game: Game.new(seed)
+        screen: .Title
+        first: 1
+        admin: false
+        cleared: 0
+        keys: 0
+        turn: 0.0
+        tap: 0.0
+        fingers: []
+        last: 0.0
+        sounds: 0
+        music: true
+        agent: agent.clone()
+        clues
+    }
+}
+
+/// Unlocks the admin tools when `code` is right. True when they are unlocked.
+pub fn App.unlock(mut a: App, code: str) -> bool {
+    if code == ADMIN_CODE { a.admin = true }
+    a.admin
+}
+
+/// Admin tool: drops the current run and has new ones start at level `depth`. False when locked.
+pub fn App.jump(mut a: App, depth: u32, seed: u64) -> bool {
+    if !a.admin { return false }
+    a.let_go()
+    a.first = std.num.clamp(depth, 1, 999)
+    a.restart(seed)
+    a.screen = .Title
+    true
+}
+
+/// Starts, resumes or goes down a level, whichever the menu's main button offers.
+pub fn App.go(mut a: App, now: f64, seed: u64) {
+    if a.screen == Screen.Diving { return }
+    if a.screen == Screen.Landing { let _ = a.game.descend() }
+    if a.screen == Screen.Drowned { a.restart(seed) }
+    a.screen = .Diving
+    a.last = now
+}
+
+priv fn App.restart(mut a: App, seed: u64) {
+    a.game.seed = seed
+    a.game.flares = 0
+    a.game.enter(a.first)
+}
+
+/// Rides the lift up from a finished level, ending the run.
+pub fn App.stop(mut a: App, seed: u64) {
+    if a.screen != Screen.Landing { return }
+    a.cleared = a.game.depth + 1 - a.first
+    a.restart(seed)
+    a.screen = .Surfaced
+}
+
+priv fn App.let_go(mut a: App) {
+    a.keys = 0
+    a.turn = 0.0
+    a.tap = 0.0
+    a.fingers.clear()
+}
+
+pub fn App.pause(mut a: App) {
+    a.let_go()
+    if a.screen == Screen.Diving { a.screen = .Paused }
+}
+
+/// Runs the game up to `now` milliseconds and moves to the menu when the dive ends.
+pub fn App.run(mut a: App, now: f64) {
+    if a.screen != Screen.Diving { return }
+    let dt = std.f64.clamp((now - a.last) / 1000.0, 0.0, 0.05).to_f32()
+    a.last = now
+    let keys = a.keys
+    if a.tap > 0.0 { keys |= KEY_FIRE }
+    a.tap = std.f32.max(0.0, a.tap - dt)
+    a.sounds |= a.game.step(dt, keys, a.turn)
+    a.turn = 0.0
+    if a.game.phase == Phase.Playing { return }
+    a.screen = if a.game.phase == Phase.Dead { .Drowned } else { .Landing }
+    a.let_go()
+}
+
+priv fn key_bit(code: str) -> u32 {
+    if code == "KeyW" || code == "ArrowUp" { return KEY_FORWARD }
+    if code == "KeyS" || code == "ArrowDown" { return KEY_BACK }
+    if code == "KeyA" { return KEY_LEFT }
+    if code == "KeyD" { return KEY_RIGHT }
+    if code == "KeyQ" || code == "ArrowLeft" { return KEY_TURN_LEFT }
+    if code == "KeyE" || code == "ArrowRight" { return KEY_TURN_RIGHT }
+    if code == "Space" { return KEY_FIRE }
+    0
+}
+
+/// Takes a key going down or up, named as browsers name it. True when the game used it.
+pub fn App.key(mut a: App, code: str, down: bool) -> bool {
+    let bit = key_bit(code)
+    if !down {
+        a.keys &= ~bit
+        return false
+    }
+    if a.screen != Screen.Diving { return false }
+    if code == "Escape" { a.pause() }
+    if bit == KEY_FIRE { a.tap = TAP_SECONDS }
+    a.keys |= bit
+    bit != 0
+}
+
+/// Takes the mouse button going down or up over the view.
+pub fn App.trigger(mut a: App, down: bool) {
+    if !down {
+        a.keys &= ~KEY_FIRE
+    } else if a.screen == Screen.Diving && !a.handheld() {
+        a.keys |= KEY_FIRE
+        a.tap = TAP_SECONDS
+    }
+}
+
+/// Turns the view by a sideways mouse movement in pixels.
+pub fn App.look(mut a: App, dx: f32) {
+    if a.screen == Screen.Diving { a.turn += dx * MOUSE_TURN }
+}
+
+/// Takes one touch at (`px`, `py`) on a view `w` by `h` pixels: `what` is 0 as it lands, 1 as it
+/// moves, 2 as it lifts and 3 if the browser takes it away. When the page shows the game
+/// `sideways`, the game's x axis runs down the screen.
+pub fn App.touch(mut a: App, what: u32, id: i32, px: f32, py: f32, w: f32, h: f32, sideways: bool) {
+    let x: f32 = if sideways { py } else { px }
+    let y: f32 = if sideways { -px } else { py }
+    if what == 0 {
+        if a.screen != Screen.Diving { return }
+        let across: f32 = if sideways { h } else { w }
+        a.fingers.push(Finger { id, stick: x < across * 0.5, x, y, dragged: false })
+        return
+    }
+    for i in 0..a.fingers.len() {
+        let f = a.fingers[i]
+        if f.id != id { continue }
+        if what == 1 {
+            a.drag(i, x - f.x, y - f.y)
+            return
+        }
+        if f.stick {
+            a.keys &= ~MOVE_KEYS
+        } else if !f.dragged && what == 2 {
+            a.tap = TAP_SECONDS
+        }
+        a.fingers[i] = a.fingers[a.fingers.len() - 1]
+        a.fingers.truncate(a.fingers.len() - 1)
+        return
+    }
+}
+
+priv fn App.drag(mut a: App, i: u64, dx: f32, dy: f32) {
+    let f = a.fingers[i]
+    if f.stick {
+        a.keys &= ~MOVE_KEYS
+        if dy < -STICK_DEADZONE { a.keys |= KEY_FORWARD }
+        if dy > STICK_DEADZONE { a.keys |= KEY_BACK }
+        if dx < -STICK_DEADZONE { a.keys |= KEY_LEFT }
+        if dx > STICK_DEADZONE { a.keys |= KEY_RIGHT }
+        return
+    }
+    if std.f32.abs(dx) > 2.0 { f.dragged = true }
+    a.turn += dx * TOUCH_TURN
+    f.x += dx
+    a.fingers[i] = f
+}
+
+/// Takes one waiting sound off the list: its place in the sound files, or -1 when none wait.
+pub fn App.next_sound(mut a: App) -> i32 {
+    for i in 0..SOUND_COUNT.to_u32() {
+        let bit: u32 = 1 << i
+        if a.sounds & bit == 0 { continue }
+        a.sounds &= ~bit
+        return i.to_i32()
+    }
+    -1
+}
+
+pub fn volume(sound: u32) -> f32 {
+    if sound.to_u64() >= SOUND_COUNT { return 0.0 }
+    VOLUMES[sound.to_u64()]
+}
+
+/// What the music should be doing: 0 whether it plays at all, 1 its loudness, 2 how many seconds
+/// to take getting there, 3 and 4 the seconds of the file it loops between.
+pub fn App.score(a: App, which: u32) -> f32 {
+    let ended = a.screen == Screen.Title || a.screen == Screen.Drowned || a.screen == Screen.Surfaced
+    if which == 0 { return if ended { 0.0 } else { 1.0 } }
+    if which == 1 {
+        if ended || !a.music { return 0.0 }
+        return if a.screen == Screen.Diving { MUSIC_VOLUME } else { MUSIC_VOLUME * 0.35 }
+    }
+    if which == 2 { return if ended { 2.5 } else { 0.4 } }
+    if which == 3 { return MUSIC_PAD }
+    MUSIC_PAD + MUSIC_LOOP
+}
+
+priv fn App.clue(a: App, bit: u32) -> bool { a.clues & bit != 0 }
+
+/// True on an iPhone or iPad; an iPad calls itself a Mac but has a touch screen.
+pub fn App.ios(a: App) -> bool {
+    a.agent.contains("iPhone") || a.agent.contains("iPad") || a.agent.contains("iPod") || (a.agent.contains("Macintosh") && a.clue(CLUE_MULTITOUCH))
+}
+
+/// True on a phone or tablet held in the hand.
+pub fn App.handheld(a: App) -> bool {
+    a.ios() || a.agent.contains("Android") || a.clue(CLUE_COARSE)
+}
+
+/// How to install the game on this device.
+priv fn App.install_advice(a: App) -> str {
+    if a.clue(CLUE_INSTALLED) { return "Saltgrave is installed. It plays offline and opens straight into the game." }
+    // iPhones and iPads only install from the Share sheet; no browser there offers a button.
+    if a.ios() {
+        if a.agent.contains("CriOS") || a.agent.contains("FxiOS") || a.agent.contains("EdgiOS") {
+            return "Tap Share, then Add to Home Screen. Saltgrave then opens full screen, sideways and offline from its icon."
+        }
+        return "In Safari, tap Share (the square with an arrow), then Add to Home Screen. Saltgrave then opens full screen, sideways and offline from its icon."
+    }
+    if a.clue(CLUE_PROMPT) { return "Install Saltgrave to play it full screen and offline, like any other app." }
+    if a.agent.contains("Android") { return "Open the browser menu (⋮) and choose Install app or Add to Home screen. Saltgrave then opens full screen, sideways and offline from its icon." }
+    if a.agent.contains("Firefox") { return "Firefox cannot install web apps on a computer. Saltgrave plays fully in this tab, and Chrome, Edge or Safari can install it." }
+    let chrome = (a.agent.contains("Chrome") || a.agent.contains("Chromium") || a.agent.contains("Edg/")) && !a.agent.contains("OPR/")
+    if a.agent.contains("Safari") && !a.agent.contains("Chrome") { return "In Safari, choose File, then Add to Dock. Saltgrave then opens in its own window and plays offline." }
+    if chrome { return "Click the install icon at the right of the address bar, or open the browser menu and choose Install Saltgrave." }
+    "Use your browser's menu to install Saltgrave or add it to your home screen."
+}
+
+/// The words the page shows: 0 the menu's message, 1 its main button, 2 its second button or
+/// nothing when there is none, 3 the music setting, 4 how to install the game, 5 the names of
+/// the sound files with spaces between.
+pub fn App.words(a: App, which: u32) -> str {
+    let level = a.game.depth
+    if which == 0 {
+        if a.screen == Screen.Paused { return "Paused." }
+        if a.screen == Screen.Drowned { return "The mine keeps you on level ${level}. The water goes dark." }
+        if a.screen == Screen.Landing { return "Level ${level} is behind you. Ride the lift up into daylight, or send it further down?" }
+        if a.screen == Screen.Surfaced {
+            let what = if a.cleared == 1 { "level" } else { "levels" }
+            return "The lift carries you up into daylight. You cleared ${a.cleared} ${what}."
+        }
+        return "The salt mine flooded and the lift went dark. Find the lamp cores, wake the lift, and get out."
+    }
+    if which == 1 {
+        if a.screen == Screen.Paused { return "Resume" }
+        if a.screen == Screen.Landing { return "Go down to level ${level + 1}" }
+        if a.screen == Screen.Drowned || a.screen == Screen.Surfaced { return "Dive again" }
+        return "Dive"
+    }
+    if which == 2 { return if a.screen == Screen.Landing { "Stop here" } else { "" } }
+    if which == 3 { return if a.music { "Music: on" } else { "Music: off" } }
+    if which == 4 { return a.install_advice() }
+    SOUNDS.clone()
+}

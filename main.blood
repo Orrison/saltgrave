@@ -1,34 +1,109 @@
-/// What the web page can call. A page opens a game, then each animation frame ticks it and
-/// asks for a picture.
+/// What the web page can call. A page opens the game, passes it the player's input, runs it each
+/// animation frame, and asks it for a picture, sounds and the words on the menu.
 namespace saltgrave
 
-/// Starts a run whose generated levels come from `seed`, and returns its handle for the other calls.
+/// Opens the game and returns its handle for the other calls. Generated levels come from `seed`,
+/// `agent` is the browser's user agent text, and `clues` holds the `CLUE_*` flags about the browser.
 @export("sg_open")
-pub fn sg_open(seed: u64) -> u64 {
-    std.hot.box_new<Game>(Game.new(seed))
+pub fn sg_open(seed: u64, agent: [u8], clues: u32) -> u64 {
+    std.hot.box_new<App>(App.open(seed, text_of(agent), clues))
 }
 
-/// Ends a game and frees its memory. False when the handle is not a live game.
+priv fn text_of(bytes: [u8]) -> str {
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+
+/// Closes the game and frees its memory. False when the handle is not live.
 @export("sg_close")
 pub fn sg_close(handle: u64) -> bool {
-    std.hot.try_box_drop<Game>(handle)
+    std.hot.try_box_drop<App>(handle)
 }
 
-/// Takes an escaped diver down to the next level. False when they have not escaped.
-@export("sg_descend")
-pub fn sg_descend(handle: u64) -> bool {
-    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return false }
-    defer { std.hot.box_put<Game>(handle, move g) }
-    g.descend()
+/// Presses the menu's main button (`stop` false) or its second one.
+@export("sg_press")
+pub fn sg_press(handle: u64, stop: bool, now: f64, seed: u64) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    if stop { a.stop(seed) } else { a.go(now, seed) }
 }
 
-/// Advances the game by `dt` seconds. `keys` holds the `KEY_*` flags that are down and `turn`
-/// is mouse turning in radians. Returns the `EV_*` flags for what happened.
+/// Tries a code typed into the menu; see `App.unlock`.
+@export("sg_unlock")
+pub fn sg_unlock(handle: u64, code: [u8]) -> bool {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return false }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.unlock(text_of(code))
+}
+
+/// Jumps to a level once the admin tools are unlocked; see `App.jump`.
+@export("sg_jump")
+pub fn sg_jump(handle: u64, depth: u32, seed: u64) -> bool {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return false }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.jump(depth, seed)
+}
+
+@export("sg_pause")
+pub fn sg_pause(handle: u64) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.pause()
+}
+
+/// Lets go of every key, when the page loses the keyboard.
+@export("sg_release")
+pub fn sg_release(handle: u64) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.keys = 0
+}
+
+/// Runs the game up to `now` milliseconds. True while the dive goes on.
+@export("sg_run")
+pub fn sg_run(handle: u64, now: f64) -> bool {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return false }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.run(now)
+    a.screen == Screen.Diving
+}
+
+/// Passes on a key, named by its `KeyboardEvent.code`. True when the game used it.
+@export("sg_key")
+pub fn sg_key(handle: u64, code: [u8], down: bool) -> bool {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return false }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.key(text_of(code), down)
+}
+
+@export("sg_trigger")
+pub fn sg_trigger(handle: u64, down: bool) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.trigger(down)
+}
+
+@export("sg_look")
+pub fn sg_look(handle: u64, dx: f32) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.look(dx)
+}
+
+/// Passes on a touch; see `App.touch`.
+@export("sg_touch")
+pub fn sg_touch(handle: u64, what: u32, id: i32, x: f32, y: f32, w: f32, h: f32, sideways: bool) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.touch(what, id, x, y, w, h, sideways)
+}
+
+/// Advances the game by `dt` seconds with the `KEY_*` flags in `keys` down, whatever the menu
+/// shows, and returns the `EV_*` flags. Automated checks drive the game with this.
 @export("sg_tick")
 pub fn sg_tick(handle: u64, dt: f32, keys: u32, turn: f32) -> u32 {
-    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return 0 }
-    defer { std.hot.box_put<Game>(handle, move g) }
-    g.step(dt, keys, turn)
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return 0 }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.game.step(dt, keys, turn)
 }
 
 /// Draws the current view into `fb`, which must hold `VIEW_W * VIEW_H` pixels.
@@ -36,26 +111,78 @@ pub fn sg_tick(handle: u64, dt: f32, keys: u32, turn: f32) -> u32 {
 @export("sg_frame")
 pub fn sg_frame(handle: u64, mut fb: [u32]) -> bool {
     if fb.len() != VIEW_W * VIEW_H { return false }
-    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return false }
-    defer { std.hot.box_put<Game>(handle, move g) }
-    g.draw(mut fb)
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return false }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.game.draw(mut fb)
     true
 }
 
+/// Writes the words `App.words` gives for `which` into `out` and returns their length in bytes;
+/// 0 when they do not fit.
+@export("sg_words")
+pub fn sg_words(handle: u64, which: u32, mut out: [u8]) -> u32 {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return 0 }
+    defer { std.hot.box_put<App>(handle, move a) }
+    let words = a.words(which)
+    if words.len() > out.len() { return 0 }
+    for i in 0..words.len() { out[i] = words.byte(i) }
+    words.len().to_u32()
+}
+
+/// The next sound to play, or -1; see `App.next_sound`.
+@export("sg_sound")
+pub fn sg_sound(handle: u64) -> i32 {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return -1 }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.next_sound()
+}
+
+@export("sg_volume")
+pub fn sg_volume(sound: u32) -> f32 { volume(sound) }
+
+/// What the music should be doing; see `App.score`.
+@export("sg_score")
+pub fn sg_score(handle: u64, which: u32) -> f32 {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return 0.0 }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.score(which)
+}
+
+@export("sg_set_music")
+pub fn sg_set_music(handle: u64, on: bool) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    a.music = on
+}
+
+/// Tells the game whether the browser now offers to install it.
+@export("sg_set_prompt")
+pub fn sg_set_prompt(handle: u64, offered: bool) {
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return }
+    defer { std.hot.box_put<App>(handle, move a) }
+    if offered { a.clues |= CLUE_PROMPT } else { a.clues &= ~CLUE_PROMPT }
+}
+
 /// Reads one number for the page: 0 phase (0 playing, 1 dead, 2 escaped), 1 health, 2 flares,
-/// 3 cores held, 4 cores in the level, 5 creatures still standing, 6 which level this is.
+/// 3 cores held, 4 cores in the level, 5 creatures still standing, 6 which level this is,
+/// 7 whether a dive is under way, 8 whether this is a phone or tablet, 9 whether it is an
+/// iPhone or iPad, 10 whether the music is on.
 @export("sg_stat")
 pub fn sg_stat(handle: u64, which: u32) -> i32 {
-    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return -1 }
-    defer { std.hot.box_put<Game>(handle, move g) }
+    let .Some(a) = std.hot.try_box_take<App>(handle) else { return -1 }
+    defer { std.hot.box_put<App>(handle, move a) }
     if which == 0 {
-        return if g.phase == Phase.Playing { 0 } else if g.phase == Phase.Dead { 1 } else { 2 }
+        return if a.game.phase == Phase.Playing { 0 } else if a.game.phase == Phase.Dead { 1 } else { 2 }
     }
-    if which == 1 { return g.health }
-    if which == 2 { return g.flares }
-    if which == 3 { return g.cores.to_i32() }
-    if which == 4 { return g.cores_total.to_i32() }
-    if which == 5 { return g.mobs_left().to_i32() }
-    if which == 6 { return g.depth.to_i32() }
+    if which == 1 { return a.game.health }
+    if which == 2 { return a.game.flares }
+    if which == 3 { return a.game.cores.to_i32() }
+    if which == 4 { return a.game.cores_total.to_i32() }
+    if which == 5 { return a.game.mobs_left().to_i32() }
+    if which == 6 { return a.game.depth.to_i32() }
+    if which == 7 { return if a.screen == Screen.Diving { 1 } else { 0 } }
+    if which == 8 { return if a.handheld() { 1 } else { 0 } }
+    if which == 9 { return if a.ios() { 1 } else { 0 } }
+    if which == 10 { return if a.music { 1 } else { 0 } }
     -1
 }

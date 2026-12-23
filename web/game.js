@@ -1,75 +1,19 @@
-// The browser half of Saltgrave. The game itself is saltgrave.wasm, compiled from Blood.
-// This file shows its frames on a canvas, passes it the keyboard, mouse and touch, plays the
-// music and the sounds for the events it reports, and runs the menu: instructions for the
-// device it is on, installing, and reloading into a newer build.
+// The browser half of Saltgrave. The game is saltgrave.wasm, compiled from Blood, and it decides
+// everything it can: what input does, when to pause, what the menu says, which sounds to play
+// and how loud the music is. This file only does what needs a browser: it shows frames on a
+// canvas, passes events in, puts the game's words on the page, plays the sounds it asks for,
+// and handles installing and reloading into a newer build.
 
 const W = 320
 const H = 200
 // CI replaces this with the commit it builds.
 const VERSION = 'dev'
 
-// Must match the KEY_* constants in world.blood.
-const KEYS = {
-  KeyW: 1, ArrowUp: 1,
-  KeyS: 2, ArrowDown: 2,
-  KeyA: 4,
-  KeyD: 8,
-  ArrowLeft: 16, KeyQ: 16,
-  ArrowRight: 32, KeyE: 32,
-  Space: 64,
-}
-const FIRE = 64
-const MOUSE_TURN = 0.0026
-
-// Must match the EV_* constants in world.blood: [flag, file in sound/, volume].
-const SOUNDS = [
-  [1, 'fire', 0.75],
-  [2, 'dry', 0.8],
-  [4, 'impact', 0.7],
-  [8, 'mob-hit', 0.8],
-  [16, 'mob-down', 0.8],
-  [32, 'hurt', 0.8],
-  [64, 'pickup', 0.8],
-  [128, 'core', 0.8],
-  [256, 'door', 0.9],
-  [512, 'wake', 0.9],
-  [1024, 'bolt', 0.7],
-  [2048, 'win', 0.9],
-  [4096, 'death', 0.9],
-]
-// music.mp3 holds the 16-bar loop at 70 beats a minute with half a second of wrapped sound on
-// each side, so it loops between these points whatever silence the encoder added.
-const MUSIC_PAD = 0.5
-const MUSIC_LOOP = (16 * 4 * 60) / 70
-const MUSIC_VOLUME = 0.55
-
 const $ = (id) => document.getElementById(id)
 const canvas = $('view')
 const card = $('card')
-const blurb = $('blurb')
-const go = $('go')
 const help = $('help')
 const ctx = canvas.getContext('2d')
-
-// What the game is running on: a phone or tablet held in the hand, or a computer.
-const ua = navigator.userAgent
-const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)
-const android = /Android/.test(ua)
-const handheld = ios || android || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches)
-const device = handheld ? 'mobile' : 'computer'
-document.documentElement.dataset.device = device
-const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true
-
-// A phone held upright shows the game turned a quarter, so it plays sideways like an installed
-// app on Android. Touches then arrive in screen axes and are turned back into the game's.
-const upright = matchMedia('(orientation: portrait)')
-let sideways = false
-function fitOrientation() {
-  sideways = handheld && upright.matches
-  document.documentElement.classList.toggle('sideways', sideways)
-}
-fitOrientation()
-upright.addEventListener('change', fitOrientation)
 
 // Compiling while the file streams in is fastest, but it needs the host to label the file
 // as application/wasm. Hosts that do not get the slower path, which works everywhere.
@@ -86,39 +30,60 @@ const { instance } = await loadGame()
 const wasm = instance.exports
 if (typeof wasm.__wasm_call_ctors === 'function') wasm.__wasm_call_ctors()
 
+// Memory shared with the game: one frame of pixels, and room for text going either way.
+// Growing the wasm memory replaces its buffer, so views over it are made afresh when used.
+const TEXT = 4096
 const fb = wasm.blood_alloc(W * H * 4, 16) >>> 0
-if (fb === 0) throw new Error('Saltgrave could not allocate its frame buffer')
+const text = wasm.blood_alloc(TEXT, 16) >>> 0
+if (fb === 0 || text === 0) throw new Error('Saltgrave could not allocate its buffers')
+const give = (string) => new TextEncoder().encodeInto(string, new Uint8Array(wasm.memory.buffer, text, TEXT)).written
+const words = (which) => {
+  const length = wasm.sg_words(game, which, text, TEXT)
+  return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, text, length))
+}
+
+// Must match the CLUE_* constants in app.blood.
+const coarse = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
+const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true
+const clues = (coarse ? 1 : 0) | (navigator.maxTouchPoints > 1 ? 2 : 0) | (installed ? 4 : 0)
 
 // Each run gets its own seed, which decides every level below the first.
-const newRun = () => wasm.sg_open(crypto.getRandomValues(new BigUint64Array(1))[0])
+const seed = () => crypto.getRandomValues(new BigUint64Array(1))[0]
+const game = wasm.sg_open(seed(), text, give(navigator.userAgent), clues)
+const stat = (which) => wasm.sg_stat(game, which)
+const handheld = stat(8) === 1
+const ios = stat(9) === 1
+document.documentElement.dataset.device = handheld ? 'mobile' : 'computer'
 
-let game = newRun()
-let image = null
-let keys = 0
-let turn = 0
-let playing = false
-let last = 0
+// A phone held upright shows the game turned a quarter, so it plays sideways like an installed
+// app on Android. The game turns touches back into its own axes.
+const upright = matchMedia('(orientation: portrait)')
+let sideways = false
+function fitOrientation() {
+  sideways = handheld && upright.matches
+  document.documentElement.classList.toggle('sideways', sideways)
+}
+fitOrientation()
+upright.addEventListener('change', fitOrientation)
 
 // Sound. The files start downloading at once; they are decoded once the first dive makes an
 // audio context, which browsers only allow after a tap or click.
-const fetched = new Map([...SOUNDS.map(([, name]) => name), 'music'].map((name) => [
+const sounds = words(5).split(' ')
+const fetched = new Map([...sounds, 'music'].map((name) => [
   name,
   fetch(`sound/${name}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null),
 ]))
 const decoded = new Map()
 let audio = null
-let effects = null
 let score = null
 let music = null
-let musicOn = localStorage.getItem('saltgrave-music') !== 'off'
+wasm.sg_set_music(game, localStorage.getItem('saltgrave-music') !== 'off')
 
 function openAudio() {
   if (audio) return audio.resume()
   audio = new AudioContext()
-  effects = audio.createGain()
-  effects.connect(audio.destination)
   score = audio.createGain()
-  score.gain.value = musicOn ? MUSIC_VOLUME : 0
+  score.gain.value = 0
   score.connect(audio.destination)
   for (const [name, bytes] of fetched) {
     decoded.set(name, bytes.then((b) => (b ? audio.decodeAudioData(b) : null)).catch(() => null))
@@ -132,237 +97,183 @@ async function play(name, volume) {
   const gain = audio.createGain()
   source.buffer = buffer
   gain.gain.value = volume
-  source.connect(gain).connect(effects)
+  source.connect(gain).connect(audio.destination)
   source.start()
 }
 
-function musicLevel(level, seconds = 0.4) {
-  if (!score) return
+function playSounds() {
+  for (let i = wasm.sg_sound(game); i >= 0; i = wasm.sg_sound(game)) {
+    if (audio) play(sounds[i], wasm.sg_volume(i))
+  }
+}
+
+// Brings the music to where the game wants it.
+async function syncMusic() {
+  if (!audio) return
+  const wanted = wasm.sg_score(game, 0) > 0
+  const seconds = wasm.sg_score(game, 2)
   const now = audio.currentTime
   score.gain.cancelScheduledValues(now)
   score.gain.setValueAtTime(score.gain.value, now)
-  score.gain.linearRampToValueAtTime(musicOn ? level * MUSIC_VOLUME : 0, now + seconds)
-}
-
-async function startMusic() {
-  const buffer = await decoded.get('music')
-  if (!buffer || music) return
+  score.gain.linearRampToValueAtTime(wasm.sg_score(game, 1), now + seconds)
+  if (!wanted && music) {
+    music.stop(now + seconds)
+    music = null
+  }
+  const buffer = wanted && !music ? await decoded.get('music') : null
+  if (!buffer || music || wasm.sg_score(game, 0) === 0) return
   music = audio.createBufferSource()
   music.buffer = buffer
   music.loop = true
-  music.loopStart = MUSIC_PAD
-  music.loopEnd = MUSIC_PAD + MUSIC_LOOP
+  music.loopStart = wasm.sg_score(game, 3)
+  music.loopEnd = wasm.sg_score(game, 4)
   music.connect(score)
-  music.start(0, MUSIC_PAD)
+  music.start(0, music.loopStart)
 }
-
-function stopMusic(seconds) {
-  if (!music) return
-  musicLevel(0, seconds)
-  music.stop(audio.currentTime + seconds)
-  music = null
-}
-
-function showMusicSetting() {
-  $('music').textContent = `Music: ${musicOn ? 'on' : 'off'}`
-}
-showMusicSetting()
-$('music').addEventListener('click', () => {
-  musicOn = !musicOn
-  localStorage.setItem('saltgrave-music', musicOn ? 'on' : 'off')
-  showMusicSetting()
-  musicLevel(playing ? 1 : 0.35, 0.2)
-})
 
 function show() {
   wasm.sg_frame(game, fb, W * H)
-  // Growing the wasm memory replaces its buffer, so the view over it is rebuilt when stale.
-  if (!image || image.data.buffer !== wasm.memory.buffer) {
-    image = new ImageData(new Uint8ClampedArray(wasm.memory.buffer, fb, W * H * 4), W, H)
-  }
-  ctx.putImageData(image, 0, 0)
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(wasm.memory.buffer, fb, W * H * 4), W, H), 0, 0)
 }
 
-function pause(title, button, ended = false) {
-  playing = false
-  keys = 0
-  fingers.clear()
-  blurb.textContent = title
-  go.textContent = button
-  $('stop').hidden = true
-  card.hidden = false
-  if (ended) stopMusic(2.5)
-  else musicLevel(0.35)
-  if (document.pointerLockElement) document.exitPointerLock()
-  checkForUpdate()
+// Puts the page in step with the game after anything that may have changed the menu.
+let diving = false
+function sync() {
+  const was = diving
+  diving = stat(7) === 1
+  card.hidden = diving
+  $('blurb').textContent = words(0)
+  $('go').textContent = words(1)
+  $('stop').textContent = words(2)
+  $('stop').hidden = words(2) === ''
+  $('music').textContent = words(3)
+  syncMusic()
+  if (diving && !was) requestAnimationFrame(frame)
+  if (was && !diving) {
+    if (document.pointerLockElement) document.exitPointerLock()
+    checkForUpdate()
+  }
 }
 
 function frame(now) {
-  if (!playing) return
-  const dt = Math.min(0.05, (now - last) / 1000)
-  last = now
-  const events = wasm.sg_tick(game, dt, keys, turn) >>> 0
-  turn = 0
-  if (audio) for (const [flag, name, volume] of SOUNDS) if (events & flag) play(name, volume)
+  if (!diving) return
+  const on = wasm.sg_run(game, now)
+  playSounds()
   show()
-  const phase = wasm.sg_stat(game, 0)
-  if (phase === 1) return pause('The mine keeps you. The husks close in and the water goes dark.', 'Dive again', true)
-  if (phase === 2) {
-    const depth = wasm.sg_stat(game, 6)
-    pause(`Level ${depth} is behind you. Ride the lift up into daylight, or send it further down?`, `Go down to level ${depth + 1}`)
-    $('stop').hidden = false
-    return
-  }
-  requestAnimationFrame(frame)
+  if (on) requestAnimationFrame(frame)
+  else sync()
 }
 
-function start() {
-  const phase = wasm.sg_stat(game, 0)
-  if (phase === 2) wasm.sg_descend(game)
-  if (phase === 1) {
-    wasm.sg_close(game)
-    game = newRun()
-  }
+function dive() {
   openAudio()
-  startMusic()
-  musicLevel(1)
-  card.hidden = true
   help.hidden = true
-  playing = true
-  last = performance.now()
+  wasm.sg_press(game, 0, performance.now(), seed())
   if (!handheld) canvas.requestPointerLock?.()
   // An installed Android app already opens sideways; this also holds a full-screen tab there.
   screen.orientation?.lock?.('landscape').catch(() => {})
-  requestAnimationFrame(frame)
+  sync()
 }
+$('go').addEventListener('click', dive)
 
-go.addEventListener('click', start)
+// Admin tools, shown once the game accepts the code.
+$('code-open').addEventListener('click', () => {
+  $('code').hidden = !$('code').hidden
+  if (!$('code').hidden) $('code-text').focus()
+})
+$('code').addEventListener('submit', (e) => {
+  e.preventDefault()
+  const right = wasm.sg_unlock(game, text, give($('code-text').value)) !== 0
+  $('code-text').value = ''
+  $('code-text').placeholder = right ? '' : 'Wrong code'
+  if (!right) return
+  $('code').hidden = true
+  $('code-link').hidden = true
+  $('admin').hidden = false
+  $('level').focus()
+})
+$('admin').addEventListener('submit', (e) => {
+  e.preventDefault()
+  if (wasm.sg_jump(game, $('level').valueAsNumber, seed())) dive()
+})
 $('stop').addEventListener('click', () => {
-  const depth = wasm.sg_stat(game, 6)
-  wasm.sg_close(game)
-  game = newRun()
+  wasm.sg_press(game, 1, performance.now(), seed())
   show()
-  pause(`The lift carries you up into daylight. You cleared ${depth} ${depth === 1 ? 'level' : 'levels'}.`, 'Dive again', true)
+  sync()
+})
+$('music').addEventListener('click', () => {
+  wasm.sg_set_music(game, stat(10) === 0)
+  localStorage.setItem('saltgrave-music', stat(10) === 1 ? 'on' : 'off')
+  sync()
 })
 
 canvas.addEventListener('mousedown', () => {
-  if (!playing || handheld) return
-  if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.()
-  keys |= FIRE
+  if (diving && !handheld && document.pointerLockElement !== canvas) canvas.requestPointerLock?.()
+  wasm.sg_trigger(game, 1)
 })
-addEventListener('mouseup', () => { keys &= ~FIRE })
+addEventListener('mouseup', () => wasm.sg_trigger(game, 0))
+// Browsers use Escape to let the mouse go without telling the page, so losing it pauses.
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement || !diving) return
+  wasm.sg_pause(game)
+  sync()
+})
 addEventListener('mousemove', (e) => {
-  if (playing && document.pointerLockElement === canvas) turn += e.movementX * MOUSE_TURN
+  if (document.pointerLockElement === canvas) wasm.sg_look(game, e.movementX)
 })
 addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && playing) return pause('Paused.', 'Resume')
-  const bit = KEYS[e.code]
-  if (!bit || !playing) return
-  keys |= bit
-  e.preventDefault()
+  if (wasm.sg_key(game, text, give(e.code), 1)) e.preventDefault()
+  if (diving !== (stat(7) === 1)) sync()
 })
-addEventListener('keyup', (e) => {
-  const bit = KEYS[e.code]
-  if (bit) keys &= ~bit
-})
-addEventListener('blur', () => { keys = 0 })
+addEventListener('keyup', (e) => { wasm.sg_key(game, text, give(e.code), 0) })
+addEventListener('blur', () => wasm.sg_release(game))
 // Leaving the app on a phone pauses the dive and quiets the music.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && playing) pause('Paused.', 'Resume')
-  if (document.hidden) audio?.suspend()
-  else if (audio && !card.hidden) audio.resume()
-  if (!document.hidden) checkForUpdate()
-})
-
-// Touch: a finger that lands on the game's left half steers the diver like a thumbstick, and
-// one on the right half turns the view as it drags or fires a flare if it lifts without
-// dragging. When the game is shown sideways, the game's x axis runs down the screen.
-const STICK_DEADZONE = 14
-const TOUCH_TURN = 0.008
-const MOVE_KEYS = 1 | 2 | 4 | 8
-const fingers = new Map()
-const along = (e) => (sideways ? { x: e.clientY, y: -e.clientX } : { x: e.clientX, y: e.clientY })
-
-canvas.addEventListener('pointerdown', (e) => {
-  if (e.pointerType !== 'touch' || !playing) return
-  const box = canvas.getBoundingClientRect()
-  const stick = sideways ? e.clientY - box.top < box.height / 2 : e.clientX - box.left < box.width / 2
-  fingers.set(e.pointerId, { stick, ...along(e), dragged: false })
-  canvas.setPointerCapture?.(e.pointerId)
-  e.preventDefault()
-})
-canvas.addEventListener('pointermove', (e) => {
-  const finger = fingers.get(e.pointerId)
-  if (!finger) return
-  const at = along(e)
-  const dx = at.x - finger.x
-  const dy = at.y - finger.y
-  if (finger.stick) {
-    keys &= ~MOVE_KEYS
-    if (dy < -STICK_DEADZONE) keys |= 1
-    if (dy > STICK_DEADZONE) keys |= 2
-    if (dx < -STICK_DEADZONE) keys |= 4
-    if (dx > STICK_DEADZONE) keys |= 8
+  if (document.hidden) {
+    wasm.sg_pause(game)
+    sync()
+    audio?.suspend()
     return
   }
-  if (Math.abs(dx) > 2) finger.dragged = true
-  turn += dx * TOUCH_TURN
-  finger.x = at.x
+  audio?.resume()
+  checkForUpdate()
 })
-function lift(e) {
-  const finger = fingers.get(e.pointerId)
-  if (!finger) return
-  fingers.delete(e.pointerId)
-  if (finger.stick) {
-    keys &= ~MOVE_KEYS
-  } else if (!finger.dragged && e.type === 'pointerup') {
-    keys |= FIRE
-    setTimeout(() => { keys &= ~FIRE }, 80)
-  }
+
+const TOUCHES = { pointerdown: 0, pointermove: 1, pointerup: 2, pointercancel: 3 }
+for (const [type, what] of Object.entries(TOUCHES)) {
+  canvas.addEventListener(type, (e) => {
+    if (e.pointerType !== 'touch') return
+    const box = canvas.getBoundingClientRect()
+    wasm.sg_touch(game, what, e.pointerId, e.clientX - box.left, e.clientY - box.top, box.width, box.height, sideways)
+    if (what !== 0 || !diving) return
+    canvas.setPointerCapture?.(e.pointerId)
+    e.preventDefault()
+  })
 }
-canvas.addEventListener('pointerup', lift)
-canvas.addEventListener('pointercancel', lift)
 
 // How to play and how to install, for this device. It opens by itself on the first visit.
 let installPrompt = null
-function installAdvice() {
-  if (installed) return 'Saltgrave is installed. It plays offline and opens straight into the game.'
-  // iPhones and iPads only install from the Share sheet; no browser there offers a button.
-  if (ios) {
-    if (/CriOS|FxiOS|EdgiOS/.test(ua)) return 'Tap Share, then Add to Home Screen. Saltgrave then opens full screen, sideways and offline from its icon.'
-    return 'In Safari, tap Share (the square with an arrow), then Add to Home Screen. Saltgrave then opens full screen, sideways and offline from its icon.'
-  }
-  if (installPrompt) return 'Install Saltgrave to play it full screen and offline, like any other app.'
-  const chromeLike = /Chrome|Chromium|Edg\//.test(ua) && !/OPR\//.test(ua)
-  if (android) return 'Open the browser menu (⋮) and choose Install app or Add to Home screen. Saltgrave then opens full screen, sideways and offline from its icon.'
-  if (/Firefox/.test(ua)) return 'Firefox cannot install web apps on a computer. Saltgrave plays fully in this tab, and Chrome, Edge or Safari can install it.'
-  if (/Safari/.test(ua) && !chromeLike) return 'In Safari, choose File, then Add to Dock. Saltgrave then opens in its own window and plays offline.'
-  if (chromeLike) return 'Click the install icon at the right of the address bar, or open the browser menu and choose Install Saltgrave.'
-  return 'Use your browser\'s menu to install Saltgrave or add it to your home screen.'
-}
-function showInstall() {
-  $('install-text').textContent = installAdvice()
-  $('install').hidden = !installPrompt || ios
+function offerInstall(prompt) {
+  installPrompt = prompt
+  wasm.sg_set_prompt(game, prompt !== null)
+  $('install-text').textContent = words(4)
+  $('install').hidden = !prompt || ios
 }
 addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault()
-  installPrompt = e
-  showInstall()
+  offerInstall(e)
 })
 addEventListener('appinstalled', () => {
-  installPrompt = null
+  offerInstall(null)
   $('install-text').textContent = 'Saltgrave is installed. Open it from its icon to play full screen and offline.'
-  $('install').hidden = true
 })
 $('install').addEventListener('click', async () => {
-  if (!installPrompt) return
   const prompt = installPrompt
-  installPrompt = null
+  if (!prompt) return
   await prompt.prompt()
-  showInstall()
+  offerInstall(null)
 })
 function openHelp() {
-  showInstall()
+  offerInstall(installPrompt)
   help.hidden = false
   $('help-close').focus()
 }
@@ -370,7 +281,7 @@ $('help-open').addEventListener('click', openHelp)
 $('help-close').addEventListener('click', () => {
   help.hidden = true
   localStorage.setItem('saltgrave-help', 'seen')
-  go.focus()
+  $('go').focus()
 })
 if (localStorage.getItem('saltgrave-help') !== 'seen') openHelp()
 
@@ -421,6 +332,7 @@ $('check').addEventListener('click', async () => {
   setTimeout(() => { $('check').textContent = 'Check for updates' }, 4000)
 })
 
+sync()
 show()
 
 // Lets automated checks drive the game without a keyboard.

@@ -1,0 +1,100 @@
+namespace saltgrave
+
+priv const PHONE: str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1"
+priv const LAPTOP: str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36"
+
+/// A dive with no creatures, on the device `agent` names, with its clock at 0.
+priv fn diving(agent: str) -> App {
+    let a = App.open(1, agent, 0)
+    a.go(0.0, 1)
+    a.game.mobs.clear()
+    a
+}
+
+test "keys steer only during a dive and escape pauses it" {
+    let a = App.open(1, LAPTOP, 0)
+    assert !a.key("KeyW", true) && a.keys == 0
+    a.go(0.0, 1)
+    assert a.key("KeyW", true) && a.key("ArrowRight", true) && !a.key("KeyZ", true)
+    assert a.keys == KEY_FORWARD | KEY_TURN_RIGHT
+    let _ = a.key("KeyW", false)
+    assert a.keys == KEY_TURN_RIGHT
+    let _ = a.key("Escape", true)
+    assert a.screen == Screen.Paused && a.keys == 0
+    assert a.words(0) == "Paused." && a.words(1) == "Resume" && a.words(2) == ""
+}
+
+test "a thumb on the left steers and one on the right turns or fires" {
+    let a = diving(PHONE)
+    a.touch(0, 1, 50.0, 100.0, 400.0, 200.0, false)
+    a.touch(1, 1, 50.0, 80.0, 400.0, 200.0, false)
+    assert a.keys == KEY_FORWARD
+    a.touch(0, 2, 300.0, 100.0, 400.0, 200.0, false)
+    a.touch(1, 2, 310.0, 100.0, 400.0, 200.0, false)
+    assert a.turn > 0.079 && a.turn < 0.081
+    a.touch(2, 2, 310.0, 100.0, 400.0, 200.0, false)
+    assert a.tap == 0.0
+    a.touch(2, 1, 50.0, 80.0, 400.0, 200.0, false)
+    assert a.keys == 0
+    a.touch(0, 3, 300.0, 100.0, 400.0, 200.0, false)
+    a.touch(2, 3, 300.0, 100.0, 400.0, 200.0, false)
+    let flares = a.game.flares
+    a.run(16.0)
+    assert a.game.flares == flares - 1
+}
+
+test "on an upright phone the game's axes run down the screen" {
+    let a = diving(PHONE)
+    // The view is 200 across and 400 down; its left half is the top half of the screen.
+    a.touch(0, 1, 100.0, 50.0, 200.0, 400.0, true)
+    a.touch(1, 1, 130.0, 50.0, 200.0, 400.0, true)
+    assert a.keys == KEY_FORWARD
+    a.touch(1, 1, 100.0, 80.0, 200.0, 400.0, true)
+    assert a.keys == KEY_RIGHT
+}
+
+test "the lift offers to stop or go down, and stopping counts the levels cleared" {
+    let a = diving(LAPTOP)
+    a.game.x = a.game.level.centre_x(a.game.level.pad)
+    a.game.y = a.game.level.centre_y(a.game.level.pad)
+    a.run(16.0)
+    assert a.screen == Screen.Landing && a.words(1) == "Go down to level 2" && a.words(2) == "Stop here"
+    a.go(32.0, 9)
+    assert a.screen == Screen.Diving && a.game.depth == 2
+    a.game.phase = .Escaped
+    a.game.x = 0.0
+    a.screen = .Landing
+    a.stop(9)
+    assert a.screen == Screen.Surfaced && a.words(0).contains("cleared 2 levels")
+    assert a.game.depth == 1 && a.game.phase == Phase.Playing
+}
+
+test "each event asks for its own sound once, and the music follows the menu" {
+    let a = diving(LAPTOP)
+    // Pressed and let go between two frames.
+    let _ = a.key("Space", true)
+    let _ = a.key("Space", false)
+    a.run(16.0)
+    assert a.next_sound() == 0 && a.next_sound() == -1
+    assert SOUND_COUNT == a.words(5).split(" ").len()
+    let loud = a.score(1)
+    a.pause()
+    assert a.score(0) == 1.0 && a.score(1) > 0.0 && a.score(1) < loud
+    a.music = false
+    assert a.score(1) == 0.0
+}
+
+test "only the exact code unlocks jumping, and runs then start at that level" {
+    let a = App.open(1, LAPTOP, 0)
+    let wrong: [str; 4] = ["", "Bloodiscool", "blood is cool", "bloodiscool "]
+    for code in wrong { assert !a.unlock(code) }
+    assert !a.jump(7, 1) && a.game.depth == 1
+    assert a.unlock("bloodiscool") && a.jump(7, 1)
+    assert a.game.depth == 7
+    a.go(0.0, 1)
+    a.game.phase = .Dead
+    a.run(16.0)
+    assert a.screen == Screen.Drowned
+    a.go(20.0, 2)
+    assert a.game.depth == 7 && a.game.phase == Phase.Playing && a.game.health == MAX_HEALTH
+}
