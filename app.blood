@@ -124,7 +124,7 @@ priv fn App.restart(mut a: App, seed: u64) {
     a.game.enter(a.first)
 }
 
-/// Rides the lift up from a finished level, ending the run.
+/// Climbs out from a finished level, ending the run.
 pub fn App.stop(mut a: App, seed: u64) {
     if a.screen != Screen.Landing { return }
     a.cleared = a.game.depth + 1 - a.first
@@ -321,12 +321,12 @@ pub fn App.words(a: App, which: u32) -> str {
     if which == 0 {
         if a.screen == Screen.Paused { return "Paused." }
         if a.screen == Screen.Drowned { return "The mine keeps you on level ${level}. The water goes dark." }
-        if a.screen == Screen.Landing { return "Level ${level} is behind you. Ride the lift up into daylight, or send it further down?" }
+        if a.screen == Screen.Landing { return "Level ${level} is behind you. Climb the rope up into daylight, or follow it further down?" }
         if a.screen == Screen.Surfaced {
             let what = if a.cleared == 1 { "level" } else { "levels" }
-            return "The lift carries you up into daylight. You cleared ${a.cleared} ${what}."
+            return "You climb the rope up into daylight. You cleared ${a.cleared} ${what}."
         }
-        return "The salt mine flooded and the lift went dark. Find the lamp cores, wake the lift, and get out."
+        return "The salt mine flooded and its gates locked. Find the lamp cores, open the way to the shaft, and get out."
     }
     if which == 1 {
         if a.screen == Screen.Paused { return "Resume" }

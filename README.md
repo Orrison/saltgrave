@@ -2,7 +2,7 @@
 
 An original first-person shooter written in [Blood](https://github.com/anomalyco/blood) and
 compiled to WebAssembly. You are a salvage diver in a drowned salt mine: find the lamp
-cores, wake the lift, and get out. Level 1 is always the same; each time you reach the lift you
+cores, open the way to the shaft, and get out. Level 1 is always the same; each time you reach the shaft you
 can stop or go down to a harder level made at random. A new creature arrives every five levels
 until 31, and from level 36 the mine never ends.
 

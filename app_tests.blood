@@ -53,7 +53,7 @@ test "on an upright phone the game's axes run down the screen" {
     assert a.keys == KEY_RIGHT
 }
 
-test "the lift offers to stop or go down, and stopping counts the levels cleared" {
+test "the exit offers to stop or go down, and stopping counts the levels cleared" {
     let a = diving(LAPTOP)
     a.game.x = a.game.level.centre_x(a.game.level.pad)
     a.game.y = a.game.level.centre_y(a.game.level.pad)

@@ -1,7 +1,7 @@
 {
   "name": "Saltgrave",
   "short_name": "Saltgrave",
-  "description": "A first-person shooter in a drowned salt mine. Find three lamp cores and reach the lift.",
+  "description": "A first-person shooter in a drowned salt mine. Find the lamp cores and reach the shaft.",
   "start_url": ".",
   "scope": ".",
   "display": "fullscreen",
