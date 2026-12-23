@@ -2,7 +2,7 @@ name: Test and deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -16,6 +16,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      ELAN_VERSION: 4.5.0
+      ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
     steps:
       - uses: actions/checkout@v7
       # Blood's WebAssembly output needs LLVM 19 or newer; the runner's default Clang is older.
@@ -33,6 +36,25 @@ jobs:
           blood check
           blood lint
           blood test
+      # The Lean toolchain is large, so it is kept between runs until its version changes.
+      - name: Restore Lean
+        id: lean
+        uses: actions/cache@v6
+        with:
+          path: ~/.elan
+          key: elan-${{ env.ELAN_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/lean-toolchain') }}
+      - name: Install elan
+        if: steps.lean.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/elan.tar.gz" "https://github.com/leanprover/elan/releases/download/v$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+      # A failure here also stops the deploy: the proofs are what say every level can be beaten.
+      - name: Check the Lean proofs and compare the level checkers
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          proofs/check.sh
       - name: Build the game
         run: tools/build.sh
       # A new stamp changes sw.js, which is how installed copies learn a newer build exists.

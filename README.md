@@ -58,7 +58,8 @@ in such a level the diver can always go on to collect every lamp core and walk t
 wherever they have been. The proofs are about walking and about where things start: they say
 nothing about winning fights, or about creatures that arrive in waves. They cover the Lean copy, so
 `check.sh` also runs both checkers on thousands of levels, many broken on purpose, and fails if
-they ever disagree. After changing a rule in `level.blood`, change the Lean copy to match. Needs
+they ever disagree. After changing a rule in `level.blood`, change the Lean copy to match. CI
+runs `check.sh` on every push and pull request, and nothing is published if it fails. Needs
 [elan](https://github.com/leanprover/elan), which fetches the right Lean, and the tools above.
 
 ```sh
@@ -93,7 +94,7 @@ iPhone, which ignores the app manifest's landscape setting.
 
 ## Hosting and installing
 
-Every push to `main` is tested, built and published to GitHub Pages by
+Every push to `main` is tested, checked against the Lean proofs, built and published to GitHub Pages by
 `.github/workflows/pages.yml`.
 
 Everything in `web/` is a static file and the game runs entirely in the browser, so any other
