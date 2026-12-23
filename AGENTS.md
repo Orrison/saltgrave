@@ -9,17 +9,22 @@ Blood is a pre-alpha language that is not in your training data. Before writing 
 - `blood test` after each edit to a `.blood` file.
 - `blood check && blood lint` once before you finish.
 - `tools/build.sh` compiles the game to `web/saltgrave.wasm`, which is not in Git.
+- `node tools/import-art.mjs` after changing a picture in `art/` or the tool: it rewrites `art_data.blood`. Needs ImageMagick.
+- `tools/make-sounds.sh` after changing `tools/sound/sound.blood`: it renders the music and effects with Blood's `audio` package and writes `web/sound/*.mp3`. Needs ffmpeg.
 - `amp orb services ensure` builds the game and serves `web/` at a portal URL. Run `amp orb service restart web` after changing a `.blood` file.
 
 ## Layout
 
-- `world.blood` holds the level map and the rules, `render.blood` draws the view, `art.blood` paints every texture and sprite by arithmetic, and `main.blood` holds the functions the page calls.
-- `web/` is the page: `game.js` shows frames on the canvas, forwards input and plays sound, and `sw.js` is the service worker. The `KEY_*` and `EV_*` numbers in `game.js` must match the constants in `world.blood`.
+- `world.blood` holds the level map and the rules, `render.blood` draws the view, `art.blood` paints walls, floors and items by arithmetic and unpacks the painted creatures and flare caster, and `main.blood` holds the functions the page calls.
+- `art/` holds the painted source pictures of the flare caster and both creatures. `tools/import-art.mjs` shrinks them to game size and packs them into `art_data.blood`, which is generated: do not edit it by hand.
+- `tools/sound/` is a separate Blood package, outside the game's, that composes the music and sound effects; `web/sound/` holds what it renders. Music and effects are original to Saltgrave.
+- `web/` is the page: `game.js` shows frames on the canvas, forwards input, plays music and sound, and runs the menu (device instructions, installing, music on or off, update and reload); `sw.js` is the service worker. The `KEY_*` and `EV_*` numbers in `game.js` must match the constants in `world.blood`, and the sound names in `game.js` and `sw.js` must match the files in `web/sound/`.
+- CI replaces `const VERSION = 'dev'` in `sw.js` and `game.js` with the commit. A changed `sw.js` is how installed copies find a newer build, so keep that line exactly as it is.
 - Blood has no global variables. The game state lives in a box made with `std.hot.box_new`, and the page passes its handle to every call.
 
 ## Checking the game in a browser
 
-A headless browser has no pointer lock and no audio output, so drive the game through `window.saltgrave` instead: `saltgrave.wasm.sg_tick(saltgrave.game(), 1 / 60, keys, turn)` advances one tick, `saltgrave.show()` draws the frame, and `saltgrave.wasm.sg_stat(saltgrave.game(), n)` reads the phase, health, flares and cores.
+A headless browser has no pointer lock and no audio output, so drive the game through `window.saltgrave` instead. The How to play panel (`#help`) opens over the view on a first visit; hide it along with `#card` before taking screenshots. With a phone emulated upright, the page turns the whole game a quarter turn (the `sideways` class on `<html>`), so screenshots come out rotated. `saltgrave.wasm.sg_tick(saltgrave.game(), 1 / 60, keys, turn)` advances one tick, `saltgrave.show()` draws the frame, and `saltgrave.wasm.sg_stat(saltgrave.game(), n)` reads the phase, health, flares and cores.
 
 ## Publishing
 

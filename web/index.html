@@ -40,17 +40,20 @@
     cursor: crosshair;
     touch-action: none;
   }
-  #card {
+  #card, #help {
     position: absolute;
     inset: 0;
+    padding: 1rem;
+    box-sizing: border-box;
+  }
+  #card {
     display: grid;
     place-content: center;
     gap: 0.6rem;
     text-align: center;
-    padding: 1rem;
     background: rgb(5 15 22 / 78%);
   }
-  #card[hidden] { display: none; }
+  [hidden] { display: none !important; }
   h1 {
     margin: 0;
     font-size: clamp(1.8rem, 7vw, 4rem);
@@ -61,8 +64,6 @@
   }
   #blurb { margin: 0 auto; max-width: 34rem; color: #9fc4c2; }
   button {
-    justify-self: center;
-    margin-top: 0.4rem;
     font: inherit;
     color: #05090c;
     background: #ffb43c;
@@ -70,21 +71,62 @@
     padding: 0.55rem 1.4rem;
     cursor: pointer;
   }
+  #card > button { justify-self: center; margin-top: 0.4rem; }
   button:focus-visible { outline: 2px solid #cfe6e4; outline-offset: 3px; }
-  #keys { margin: 0.7rem 0 0; color: #6f8f8f; font-size: 0.85rem; text-align: center; }
-  kbd { color: #cfe6e4; font: inherit; }
-  /* Touch controls are explained only where there is a touch screen. */
-  #touch { display: none; margin: 0 auto; max-width: 34rem; color: #6f8f8f; font-size: 0.85rem; }
-  @media (pointer: coarse) {
-    #touch { display: block; }
+  /* Buttons that read as links, for the quieter menu items. */
+  button.link {
+    background: none;
+    color: #9fc4c2;
+    padding: 0.2rem 0.3rem;
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
+  .row { margin: 0; color: #6f8f8f; font-size: 0.85rem; }
+  #update { color: #ffb43c; }
+  #update button { padding: 0.2rem 0.8rem; margin-left: 0.4rem; }
+  #help {
+    overflow-y: auto;
+    background: #050c12;
+    color: #9fc4c2;
+    font-size: 0.85rem;
+    line-height: 1.45;
+  }
+  #help > div { max-width: 36rem; margin: 0 auto; }
+  #help h2, #help h3 { margin: 0 0 0.4rem; color: #ffb43c; font-weight: 600; }
+  #help h2 { font-size: 1.1rem; letter-spacing: 0.1em; }
+  #help h3 { margin-top: 0.8rem; font-size: 0.9rem; }
+  #help p, #help ul { margin: 0 0 0.4rem; }
+  #help ul { padding-left: 1.2rem; }
+  #help .actions { display: flex; gap: 0.8rem; margin-top: 0.8rem; flex-wrap: wrap; }
+  kbd, b { color: #cfe6e4; font: inherit; font-weight: 600; }
+  #keys { margin: 0.7rem 0 0; color: #6f8f8f; font-size: 0.85rem; text-align: center; }
+  /* Each device sees only its own instructions. */
+  [data-device="mobile"] .computer, [data-device="computer"] .mobile { display: none !important; }
   /* A phone held sideways has no room for the key list, so the view takes the full height. */
   @media (max-height: 520px) {
     main { width: min(100vw, 160vh, 160dvh); }
-    #keys { display: none; }
-    #card { gap: 0.3rem; }
+    #card { gap: 0.3rem; padding: 0.5rem; }
     h1 { font-size: clamp(1.4rem, 9vh, 2.6rem); }
+    #card > button { margin-top: 0.1rem; }
   }
+  /* A phone held upright shows the game sideways, so it opens in landscape even where the
+     system will not turn it, such as an iPhone with its rotation locked. */
+  .sideways body { padding: 0; }
+  .sideways main {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vh;
+    width: 100dvh;
+    height: 100vw;
+    display: grid;
+    place-items: center;
+    transform-origin: top left;
+    transform: translateX(100vw) rotate(90deg);
+  }
+  .sideways #stage { width: min(100dvh, 160vw); }
+  .sideways h1 { font-size: clamp(1.4rem, 9vw, 2.6rem); }
+  .sideways #card { gap: 0.3rem; padding: 0.5rem; }
 </style>
 </head>
 <body>
@@ -94,11 +136,36 @@
     <div id="card">
       <h1>SALTGRAVE</h1>
       <p id="blurb">The salt mine flooded and the lift went dark. Find the three lamp cores, wake the lift, and get out.</p>
-      <p id="touch">Drag the left half to move · drag the right half to turn · tap the right half to fire</p>
       <button id="go" type="button">Dive</button>
+      <p class="row"><button id="help-open" class="link" type="button">How to play</button> · <button id="music" class="link" type="button">Music: on</button></p>
+      <p id="update" class="row" hidden>A new version of Saltgrave is ready.<button id="reload" type="button">Reload</button></p>
+      <p id="version" class="row" hidden>Build <span id="build"></span> · <button id="check" class="link" type="button">Check for updates</button></p>
     </div>
+    <section id="help" aria-labelledby="help-title" hidden>
+      <div>
+        <h2 id="help-title">How to play</h2>
+        <p>Find the three violet lamp cores, then reach the amber beacon in the lift. Salt husks and brine wisps wake when they see you. Flares burn them away.</p>
+        <ul class="computer">
+          <li><kbd>W A S D</kbd> move</li>
+          <li><kbd>mouse</kbd> or <kbd>← →</kbd> turn. Click the view first so the mouse can steer.</li>
+          <li><kbd>click</kbd> or <kbd>space</kbd> fire a flare</li>
+          <li><kbd>Esc</kbd> pause</li>
+        </ul>
+        <ul class="mobile">
+          <li>Hold the phone sideways.</li>
+          <li><b>Left half</b>: put a thumb down and slide it to walk.</li>
+          <li><b>Right half</b>: drag to turn, tap to fire a flare.</li>
+        </ul>
+        <h3>Install Saltgrave</h3>
+        <p id="install-text"></p>
+        <div class="actions">
+          <button id="install" type="button" hidden>Install</button>
+          <button id="help-close" type="button">Got it</button>
+        </div>
+      </div>
+    </section>
   </div>
-  <p id="keys"><kbd>W A S D</kbd> move · <kbd>mouse</kbd> or <kbd>← →</kbd> turn · <kbd>click</kbd> or <kbd>space</kbd> fire a flare · <kbd>Esc</kbd> pause</p>
+  <p id="keys" class="computer"><kbd>W A S D</kbd> move · <kbd>mouse</kbd> or <kbd>← →</kbd> turn · <kbd>click</kbd> or <kbd>space</kbd> fire a flare · <kbd>Esc</kbd> pause</p>
 </main>
 <script type="module" src="game.js"></script>
 </body>

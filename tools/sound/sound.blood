@@ -1,0 +1,307 @@
+/// Renders Saltgrave's music and sound effects with Blood's `audio` package and writes them as
+/// WAV files into the folder named by the first argument. `tools/make-sounds.sh` runs it and
+/// compresses the files for the page.
+namespace sound
+
+/// Nanoseconds from the start of the score to `beat` (1-based, fractions allowed) of `bar`.
+priv fn at(grid: audio.BeatGrid, bar: u32, beat: f64) -> u64 {
+    grid.bar_beat_ns(bar, beat)
+}
+
+priv fn ms(x: f64) -> u64 {
+    audio.ms_to_ns(x)
+}
+
+/// One bell of the drip motif: a struck bell-metal bar high in the cavern.
+priv fn bell(mut sc: audio.Score, grid: audio.BeatGrid, bar: u32, beat: f64, midi: f32, vel: f32, pan: f32) {
+    sc.modal_hit(audio.ModalSpec { at_ns: at(grid, bar, beat), midi, vel, pan, material: .Bell, tight: 0.35, bright: 0.42, room: 0.85 })
+}
+
+/// A slow-blooming FM glass chord that hangs for most of `bars` bars.
+priv fn pad(mut sc: audio.Score, grid: audio.BeatGrid, bar: u32, root: u8, a: i32, b: i32, c: i32, vel: f32) {
+    let rack = audio.Rack.glass_fm_pluck().room(0.9).bright(0.3).warm(0.8)
+    sc.glass_chord_ns(rack, at(grid, bar, 1.0), audio.Chord.from_intervals(root, a, b, c, 4), vel, 900.0, 7.0, 9.0, 60.0)
+}
+
+/// "Brine Hymn": the Saltgrave theme. Sixteen bars of E Phrygian at 70 beats a minute that loop
+/// without a seam: a drone that breathes under glass chords, a bell motif like water dripping on
+/// salt, a low choir in the third part and a slow heartbeat.
+priv fn music() -> audio.Buffer {
+    let g = audio.Groove.mpc(70.0, 54.0).with_humanize_ms(6.0).with_seed(1931)
+    let grid = g.grid
+    let sc = audio.Score.new(g, audio.Key.phrygian(4), grid.bars_ns(16))
+    sc.master_target(-19.0, -2.0)
+    sc.space(5.8, 45.0, 0.6, 1.45)
+    sc.mono_below(120.0)
+    sc.sidechain_pump_db(-1.5)
+
+    // The drone: E, a dread step up to F, back to E, then C falling to B, which pulls back to E.
+    let tone = audio.ReeseTone { cutoff_hz: 300.0, resonance: 0.25, grit: 0.2, warm: 0.8, detune_cents: 9.0, reese_mix: 0.45 }
+    let sub = audio.Rack.warm_analog_sub().room(0.5)
+    let roots: [(u32, u32, f32); 6] = [(1u32, 4u32, 40.0f32), (5, 2, 41.0), (7, 2, 40.0), (9, 2, 36.0), (11, 2, 35.0), (13, 4, 40.0)]
+    for (bar, len, midi) in roots {
+        sc.reese_note(audio.ReeseSpec { rack: sub, at_ns: at(grid, bar, 1.0), dur_ns: grid.bars_ns(len) - ms(120.0), midi, vel: 0.62, glide_ms: 180.0, tone })
+    }
+    sc.automate_ns(.ReeseCutoff, 0, grid.bars_ns(8), 220.0, 760.0, .Exp)
+    sc.automate_ns(.ReeseCutoff, grid.bars_ns(8), grid.bars_ns(16), 760.0, 220.0, .Exp)
+
+    // Glass chords: E minor with an added ninth, F major, E minor, C major seventh, B with a flat ninth.
+    pad(mut sc, grid, 1, 52, 3, 7, 14, 0.30)
+    pad(mut sc, grid, 3, 55, 4, 9, 12, 0.24)
+    pad(mut sc, grid, 5, 53, 4, 7, 11, 0.30)
+    pad(mut sc, grid, 7, 52, 7, 12, 15, 0.28)
+    pad(mut sc, grid, 9, 48, 4, 11, 16, 0.30)
+    pad(mut sc, grid, 11, 47, 4, 7, 13, 0.30)
+    pad(mut sc, grid, 13, 52, 3, 7, 14, 0.30)
+    pad(mut sc, grid, 15, 53, 4, 7, 11, 0.22)
+
+    // The bell motif, first statement: B C B G | F . E | G A B C | B . . E
+    let first: [(u32, f64, f32); 13] = [
+        (5u32, 1.0f64, 83.0f32), (5, 2.5, 84.0), (5, 3.0, 83.0), (5, 4.0, 79.0),
+        (6, 1.0, 77.0), (6, 3.0, 76.0),
+        (7, 1.0, 79.0), (7, 2.0, 81.0), (7, 2.5, 83.0), (7, 4.0, 84.0),
+        (8, 1.0, 83.0), (8, 3.5, 76.0), (8, 4.0, 71.0),
+    ]
+    for (bar, beat, midi) in first {
+        bell(mut sc, grid, bar, beat, midi, 0.55, -0.25)
+    }
+    // Answer, higher and left open on F so the loop leans back into its start.
+    let answer: [(u32, f64, f32); 12] = [
+        (13u32, 1.0f64, 88.0f32), (13, 2.5, 86.0), (13, 3.0, 84.0), (13, 4.0, 83.0),
+        (14, 1.0, 84.0), (14, 3.0, 81.0),
+        (15, 1.0, 79.0), (15, 2.0, 81.0), (15, 2.5, 79.0), (15, 4.0, 77.0),
+        (16, 1.0, 76.0), (16, 3.0, 77.0),
+    ]
+    for (bar, beat, midi) in answer {
+        bell(mut sc, grid, bar, beat, midi, 0.5, 0.25)
+    }
+    // Lone drips in the empty bars.
+    bell(mut sc, grid, 2, 3.5, 88.0, 0.3, 0.6)
+    bell(mut sc, grid, 4, 2.0, 83.0, 0.25, -0.6)
+    bell(mut sc, grid, 10, 4.5, 91.0, 0.25, 0.5)
+    bell(mut sc, grid, 12, 1.5, 86.0, 0.25, -0.5)
+
+    // Plucked drips on the off-beats, picked close to the bridge so they sound thin and wet.
+    sc.string_plucks(3, 8, "......5.......8.", "......4.......3.", 3, 0.2, 0.12, 0.7)
+    sc.string_plucks(9, 16, "..8.......5.....", "..3.......4.....", 3, 0.2, 0.12, 0.7)
+
+    // The choir: a closed "oh" that narrows to "oo" over C, then B.
+    sc.vocal_chord_ns(at(grid, 9, 1.0), grid.bars_ns(2) - ms(200.0), audio.Chord.from_intervals(48, 7, 12, 16, 4), .O, .U, 0.42, 90.0)
+    sc.vocal_chord_ns(at(grid, 11, 1.0), grid.bars_ns(2) - ms(200.0), audio.Chord.from_intervals(47, 7, 12, 15, 4), .O, .U, 0.42, 90.0)
+
+    // The heartbeat: two soft low kicks a beat, pitched down into the floor.
+    let kit = audio.Rack.braun_kit().warm(0.9).room(0.5).bright(0.2)
+    sc.drums_panned(kit, .Kick, 3, 16, "x..x............", "6..3............", .Some(0.0), -5.0)
+    sc.drums_panned(kit, .Rim, 5, 16, "...........o....", "...........3....", .Some(0.4), -7.0)
+
+    // A breath that rises into the top of the loop.
+    sc.swell(audio.SwellCue { end_ns: grid.bars_ns(16), len_ns: grid.bars_ns(1), midi: 52.0, gain_db: -14.0, bright: 0.3, breath: 0.8, t60_s: 4.0 })
+    sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(grid, 16, 2))
+}
+
+/// Wraps `pad_s` seconds of the loop's end before it and of its start after it. Compressed audio
+/// gains a little silence at each end, so the page loops between two points exactly one loop
+/// apart inside this padding, where the sound on both sides is the same.
+priv fn wrap_loop(lp: audio.Buffer, pad_s: f64) -> audio.Buffer {
+    let frames = lp.frames()
+    let pad = (pad_s * lp.sample_rate.to_f64()).to_u64()
+    let out = audio.Buffer.silent(lp.sample_rate, frames + 2 * pad)
+    for i in 0..frames + 2 * pad {
+        let src = (i + frames - pad) % frames
+        out.samples[i * 2] = lp.samples[src * 2]
+        out.samples[i * 2 + 1] = lp.samples[src * 2 + 1]
+    }
+    out
+}
+
+/// A short score for one sound effect, played back without mastering so it can be layered.
+priv fn cue(len_ms: f64) -> audio.Score {
+    let sc = audio.Score.new(audio.Groove.straight(120.0), audio.Key.phrygian(4), ms(len_ms))
+    sc.space(1.4, 12.0, 0.6, 0.8)
+    sc
+}
+
+priv fn track(len_ms: f64) -> audio.sfx.Track {
+    audio.sfx.Track.new(ms(len_ms), audio.SR)
+}
+
+/// Firing the flare caster: a hollow thump from the tube, a hiss of gas and the flare catching.
+priv fn fire() -> audio.Buffer {
+    let sc = cue(700.0)
+    sc.boom(audio.BoomSpec { midi: 43.0, vel: 0.55, decay_ms: 180.0, punch: 0.95, grit: 0.25, room: 0.2 })
+    sc.drum_hit(audio.DrumSpec { rack: audio.Rack.hardware_foley(), role: .FoleySwoosh, vel: 0.9, pitch_st: 3.0 })
+    let tr = track(700.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, -2.0)
+    tr.sweep(0, 260.0, 3800.0, 700.0, 1.3, 0.0, 0.0, 0.5)
+    tr.brush(ms(40.0), 520.0, 6200.0, 0.1, 0.18)
+    tr.master_clean(-13.0, -1.0)
+}
+
+/// Pulling the trigger on an empty chamber: a dry two-part latch.
+priv fn dry() -> audio.Buffer {
+    let tr = track(260.0)
+    tr.strike(0, .Metal, 1900.0, 70.0, 0.8, 0.0, 0.6)
+    tr.strike(ms(55.0), .Metal, 1400.0, 90.0, 0.6, 0.0, 0.5)
+    tr.tap(ms(55.0), 260.0, 0.6, 40.0, 0.7, 0.0, 0.4)
+    tr.master_clean(-20.0, -3.0)
+}
+
+/// A flare striking rock: a pop and a short sizzle.
+priv fn impact() -> audio.Buffer {
+    let tr = track(520.0)
+    tr.tap(0, 190.0, 0.5, 90.0, 0.7, 0.0, 0.9)
+    tr.brush(ms(15.0), 420.0, 5200.0, 0.0, 0.35)
+    tr.brush(ms(60.0), 300.0, 2600.0, 0.0, 0.18)
+    tr.master_clean(-19.0, -2.0)
+}
+
+/// A creature cracking under a flare: a glassy chip off salt.
+priv fn mob_hit() -> audio.Buffer {
+    let tr = track(420.0)
+    tr.strike(0, .Glass, 2300.0, 260.0, 0.9, -0.1, 0.7)
+    tr.strike(ms(12.0), .Glass, 3100.0, 180.0, 0.8, 0.1, 0.5)
+    tr.clack(0, 2, 40.0, 0.0, 0.5)
+    tr.strike(0, .Wood, 420.0, 120.0, 0.5, 0.0, 0.6)
+    tr.tap(0, 150.0, 0.45, 90.0, 0.3, 0.0, 1.0)
+    tr.master_clean(-15.0, -1.5)
+}
+
+/// A creature shattering: a burst of crystal, a thud and salt pouring onto the floor.
+priv fn mob_down() -> audio.Buffer {
+    let sc = cue(1300.0)
+    sc.boom(audio.BoomSpec { midi: 38.0, vel: 0.5, decay_ms: 260.0, punch: 0.8, grit: 0.4, room: 0.35 })
+    let tr = track(1300.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, -4.0)
+    let shards: [(f64, f64, f32); 7] = [(0.0f64, 2600.0f64, -0.3f32), (18.0, 3400.0, 0.4), (40.0, 1900.0, 0.1), (75.0, 4100.0, -0.5), (110.0, 2900.0, 0.5), (160.0, 3700.0, -0.2), (230.0, 2200.0, 0.3)]
+    for (t, hz, pan) in shards {
+        tr.strike(ms(t), .Glass, hz * 0.8, 420.0, 0.55, pan, 0.45)
+    }
+    tr.friction(ms(60.0), 900.0, 1200.0, 3400.0, -0.2, 0.2, 0.3)
+    tr.master_clean(-14.0, -1.0)
+}
+
+/// The diver being struck: a heavy blow felt through the suit.
+priv fn hurt() -> audio.Buffer {
+    let sc = cue(600.0)
+    sc.boom(audio.BoomSpec { midi: 33.0, vel: 0.8, decay_ms: 260.0, punch: 0.9, grit: 0.55, room: 0.15 })
+    sc.drum_hit(audio.DrumSpec { rack: audio.Rack.hardware_foley(), role: .FoleyThock, vel: 1.0, pitch_st: -6.0 })
+    let tr = track(600.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, 0.0)
+    tr.sub_lock(0, 120.0, 45.0, 220.0, 0.7)
+    tr.master_clean(-13.0, -1.0)
+}
+
+/// Picking up flares or air: two quick glass notes, a fifth apart.
+priv fn pickup() -> audio.Buffer {
+    let tr = track(700.0)
+    tr.chime(0, 1318.5, 380.0, 0.25, -0.15, 0.45)
+    tr.chime(ms(70.0), 1975.5, 480.0, 0.2, 0.15, 0.4)
+    tr.master_clean(-18.0, -2.0)
+}
+
+/// Lifting a lamp core: a rising bell arpeggio over a blooming glass chord.
+priv fn core() -> audio.Buffer {
+    let sc = cue(2600.0)
+    sc.space(3.0, 20.0, 0.55, 1.2)
+    let notes: [(f64, f32); 4] = [(0.0f64, 76.0f32), (90.0, 79.0), (180.0, 83.0), (270.0, 88.0)]
+    for (t, midi) in notes {
+        sc.modal_hit(audio.ModalSpec { at_ns: ms(t), midi, vel: 0.7, material: .Bell, tight: 0.4, bright: 0.5, room: 0.7 })
+    }
+    sc.glass_chord_ns(audio.Rack.glass_fm_pluck().room(0.8), 0, audio.Chord.from_intervals(64, 3, 7, 12, 4), 0.35, 200.0, 3.0, 8.0, 40.0)
+    let tr = track(2600.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, 0.0)
+    tr.master_clean(-15.0, -1.5)
+}
+
+/// The last core seats and the lift's machinery groans awake somewhere in the mine.
+priv fn door() -> audio.Buffer {
+    let sc = cue(3000.0)
+    sc.space(3.5, 30.0, 0.5, 1.4)
+    sc.boom(audio.BoomSpec { midi: 28.0, vel: 0.9, decay_ms: 900.0, punch: 0.7, grit: 0.6, room: 0.6 })
+    sc.braam(audio.BraamSpec { at_ns: ms(150.0), dur_ns: ms(1700.0), midi: 28.0, vel: 0.75, swell_ms: 600.0, grit: 0.6, dissonant_st: 7.0, room: 0.6 })
+    let tr = track(3000.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, 0.0)
+    tr.clack(ms(300.0), 9, 900.0, 0.3, 0.9)
+    tr.friction(ms(250.0), 1600.0, 380.0, 1200.0, -0.4, 0.4, 0.6)
+    tr.master_clean(-14.0, -1.0)
+}
+
+/// A creature noticing the diver: a hollow groan that sags in pitch.
+priv fn wake() -> audio.Buffer {
+    let sc = cue(1100.0)
+    sc.vocal_note(audio.VocalSpec { midi: 31.0, dur_ns: ms(800.0), vel: 0.9, vowel: .A, vowel_end: .U, attack_ms: 40.0, release_ms: 260.0, breath: 0.85, bright: 0.25, vibrato_cents: 90.0, vibrato_hz: 13.0, detune_cents: 55.0, glide_st: -7.0, glide_ms: 700.0, room: 0.4 })
+    sc.reese_note(audio.ReeseSpec { dur_ns: ms(700.0), midi: 43.0, vel: 0.5, dive_oct: 1.0, tone: audio.ReeseTone { cutoff_hz: 900.0, grit: 0.8, detune_cents: 40.0, interval_st: 1.0, pair_b_mix: 0.6 } })
+    let tr = track(1100.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, 0.0)
+    tr.master_clean(-18.0, -2.0)
+}
+
+/// A brine wisp spitting a bolt: a wet electric chirp.
+priv fn bolt() -> audio.Buffer {
+    let tr = track(380.0)
+    tr.glide_tone(ms(8.0), 200.0, 1100.0, 420.0, 0.0, 0.0, 0.5)
+    tr.sweep(0, 240.0, 1900.0, 700.0, 3.5, 0.0, 0.0, 0.45)
+    tr.master_clean(-19.0, -2.0)
+}
+
+/// Riding the lift out: an E major chord opens out of the mine's minor key.
+priv fn win() -> audio.Buffer {
+    let sc = cue(4500.0)
+    sc.space(4.5, 30.0, 0.5, 1.4)
+    sc.glass_chord_ns(audio.Rack.glass_fm_pluck().room(0.9).warm(0.8), 0, audio.Chord.from_intervals(52, 4, 7, 12, 4), 0.45, 500.0, 6.0, 9.0, 80.0)
+    let notes: [(f64, f32); 5] = [(0.0f64, 76.0f32), (220.0, 80.0), (440.0, 83.0), (660.0, 88.0), (1100.0, 92.0)]
+    for (t, midi) in notes {
+        sc.modal_hit(audio.ModalSpec { at_ns: ms(t), midi, vel: 0.7, material: .Bell, tight: 0.3, bright: 0.5, room: 0.8 })
+    }
+    sc.vocal_chord_ns(ms(300.0), ms(3200.0), audio.Chord.from_intervals(52, 4, 7, 12, 4), .A, .O, 0.4, 120.0)
+    let tr = track(4500.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, 0.0)
+    tr.master_clean(-15.0, -1.5)
+}
+
+/// The diver's air running out: a dark brass swell over a sinking boom.
+priv fn death() -> audio.Buffer {
+    let sc = cue(4000.0)
+    sc.space(5.0, 40.0, 0.6, 1.5)
+    sc.boom(audio.BoomSpec { midi: 26.0, vel: 1.0, decay_ms: 1200.0, punch: 0.6, grit: 0.7, room: 0.7 })
+    sc.braam(audio.BraamSpec { at_ns: ms(100.0), dur_ns: ms(2600.0), midi: 28.0, vel: 0.85, swell_ms: 400.0, grit: 0.75, dissonant_st: 1.0, room: 0.7 })
+    sc.reese_note(audio.ReeseSpec { at_ns: ms(100.0), dur_ns: ms(3000.0), midi: 40.0, vel: 0.6, dive_oct: 1.0, tone: audio.ReeseTone { cutoff_hz: 260.0 } })
+    let tr = track(4000.0)
+    tr.mix_buffer(sc.bounce_raw(audio.KitBank.empty()), 0, 0.0)
+    tr.master_clean(-14.0, -1.0)
+}
+
+priv fn write(dir: str, name: str, buf: audio.Buffer) needs { std.sys.Fs } fails { audio.Error } {
+    audio.write_wav_i16(std.path.join(dir, "$name.wav"), buf)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            std.sys.Stdio.eprintln("usage: sound OUT_DIR")
+            return 2
+        }
+        let dir = args[0]
+        let ok = try {
+            write(dir, "music", wrap_loop(music(), 0.5))?
+            write(dir, "fire", fire())?
+            write(dir, "dry", dry())?
+            write(dir, "impact", impact())?
+            write(dir, "mob-hit", mob_hit())?
+            write(dir, "mob-down", mob_down())?
+            write(dir, "hurt", hurt())?
+            write(dir, "pickup", pickup())?
+            write(dir, "core", core())?
+            write(dir, "door", door())?
+            write(dir, "wake", wake())?
+            write(dir, "bolt", bolt())?
+            write(dir, "win", win())?
+            write(dir, "death", death())?
+            true
+        } catch {
+            audio.Error { .. } => false
+        }
+        if ok { 0 } else { 1 }
+    }
+}

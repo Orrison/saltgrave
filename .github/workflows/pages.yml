@@ -34,6 +34,9 @@ jobs:
           blood test
       - name: Build the game
         run: tools/build.sh
+      # A new stamp changes sw.js, which is how installed copies learn a newer build exists.
+      - name: Stamp the build with its commit
+        run: sed -i "s/const VERSION = 'dev'/const VERSION = '${GITHUB_SHA::7}'/" web/sw.js web/game.js
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web
