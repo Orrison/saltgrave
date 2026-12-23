@@ -75,7 +75,7 @@ priv fn pick_wall(mut r: Rng, th: Theme) -> u8 {
 }
 
 /// Chooses a kind of creature with the odds for level `depth`.
-priv fn pick_kind(mut r: Rng, depth: u32) -> MobKind {
+pub fn pick_kind(mut r: Rng, depth: u32) -> MobKind {
     let total: u64 = 0
     for i in 0..MOB_KINDS { total += mob_weight(mob_kind(i), depth) }
     let roll = r.below(total)
@@ -138,7 +138,7 @@ pub fn carve(depth: u32, seed: u64, flaw: u32) -> Level {
         room_y1: 0
         lairs: []
         caches: []
-        hp: []
+        later: 0
     }
     for _ in 0..w * w { l.cells.push(TEX_SALT.to_u8() + 1) }
     let count = side * side
@@ -322,38 +322,39 @@ priv fn place(mut l: Level, mut r: Rng, depth: u32, side: u64, start: u64, exit:
     for c in l.cells {
         if c == 0 { floor += 1 }
     }
-    let wanted = std.num.min(mob_count(depth), floor / 6)
-    let sx = l.centre_x(l.spawn)
-    let sy = l.centre_y(l.spawn)
-    let hp_total: i32 = 0
-    for _ in 0..wanted {
+    let wanted = std.num.min(mob_count(depth), floor / 12)
+    let needed: i32 = 0
+    for n in 0..wanted {
         let kind = pick_kind(mut r, depth)
-        for _ in 0..24u64 {
+        // The first two creatures of a level where a new kind arrives are always that kind.
+        if n < 2 && depth > 1 {
+            for k in 0..MOB_KINDS {
+                if mob_first(mob_kind(k)) == depth { kind = mob_kind(k) }
+            }
+        }
+        for _ in 0..64u64 {
             let s = r.below(count)
             if s == start || s == exit { continue }
             let at = pick_cell(l, side, s, taken, shut, mut r)
-            if at == NONE || shut[at] < SAFE_STEPS || l.in_room(at) { continue }
-            let dx = l.centre_x(at) - sx
-            let dy = l.centre_y(at) - sy
-            if dx * dx + dy * dy < SAFE_SIGHT * SAFE_SIGHT && l.sees(l.centre_x(at), l.centre_y(at), sx, sy) { continue }
+            if at == NONE || shut[at] < SAFE_STEPS || l.in_room(at) || l.exposed(at) { continue }
             taken[at] = true
-            l.lairs.push(Lair { kind, at })
-            l.hp.push(mob_hp(kind, depth))
-            hp_total += mob_hp(kind, depth)
+            let hp = mob_hp(kind, depth)
+            l.lairs.push(Lair { kind, at, hp })
+            needed += burn_cost(kind, hp)
             break
         }
     }
+    if depth >= ENDLESS { l.later = mob_count(depth) - l.lairs.len() }
     if flaw & FLAW_CROWD_SPAWN != 0 {
         let at = if l.spawn % l.w > l.room_x0 { l.spawn - 1 } else { l.spawn + 1 }
         if l.cells[at] == 0 && !taken[at] {
             taken[at] = true
-            l.lairs.push(Lair { kind: .Husk, at })
-            l.hp.push(mob_hp(MobKind.Husk, depth))
+            l.lairs.push(Lair { kind: .Husk, at, hp: mob_hp(MobKind.Husk, depth) })
         }
     }
     // Enough flares to burn every creature, a few spare, and air tanks.
-    let short = std.num.max(0, hp_total - START_FLARES)
-    let bundles = (short + BUNDLE_FLARES - 1) / BUNDLE_FLARES + 1 + (depth / 6).to_i32()
+    let short = std.num.max(0, needed - START_FLARES)
+    let bundles = (short + BUNDLE_FLARES - 1) / BUNDLE_FLARES + 1 + std.num.min(depth / 6, 6).to_i32()
     if flaw & FLAW_FEW_FLARES != 0 { bundles = 0 }
     let tanks = 1 + l.lairs.len() / 5
     let gifts: Vec<ItemKind> = []

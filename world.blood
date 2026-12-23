@@ -33,6 +33,18 @@ priv const TRICKLE_SECONDS: f32 = 2.5
 /// How long a line of text stays at the top of the view, in seconds.
 priv const NOTICE_SECONDS: f32 = 5.0
 
+/// How long between waves, how many creatures each brings, and how many may stand at once.
+priv const WAVE_SECONDS: f32 = 15.0
+priv const WAVE_SIZE: u64 = 12
+priv const MOST_STANDING: u32 = 220
+/// No wave arrives within this many steps of the diver.
+priv const WAVE_STEPS: u32 = 10
+
+/// A warden's shell turns flares that come within this cosine of the way it faces.
+pub const SHELL: f32 = 0.35
+/// The most the undertow can pull the diver, in cells a second. They walk faster than this.
+priv const MOST_PULL: f32 = 2.4
+
 priv const WALK_SPEED: f32 = 3.2
 priv const TURN_SPEED: f32 = 2.6
 priv const BODY: f32 = 0.22
@@ -44,10 +56,25 @@ pub const MELT_SECONDS: f32 = 0.5
 pub enum Phase { Playing, Dead, Escaped }
 
 @derive(Copy, Eq)
-pub enum MobKind { Husk, Wisp }
+pub enum MobKind { Husk, Wisp, Clutch, Warden, FalseCore, Leech, Maw, Choir, Mite }
 
 @derive(Copy, Eq)
 pub enum MobMode { Asleep, Hunting, Melting, Gone }
+
+/// What a creature is in the middle of doing.
+@derive(Copy, Eq)
+pub enum Act {
+    /// Moving about; a tide leech does this under the floor.
+    Roam
+    /// Making ready to strike.
+    Wind
+    /// Charging in a straight line.
+    Rush
+    /// Getting its breath back, open to attack.
+    Rest
+    /// Fastened to the diver.
+    Latched
+}
 
 /// A creature of the mine.
 @derive(Copy)
@@ -63,6 +90,11 @@ pub struct Mob {
     flash: f32
     /// Offsets its animation so creatures do not move in step.
     beat: f32
+    act: Act = .Roam
+    /// Seconds left of `act`, or until a choir's next blink.
+    wait: f32 = 0.0
+    /// The way it faces, in radians. A warden's shell covers this side.
+    face: f32 = 0.0
 }
 
 @derive(Copy, Eq)
@@ -125,6 +157,12 @@ pub struct Game {
     flares: i32
     cores: u32
     cores_total: u32
+    /// Creatures still to come in waves, and seconds until the next wave.
+    later: u64
+    wave: f32
+    rng: Rng
+    /// How far the choirs' song has closed in the dark, from 0 to 1.
+    gloom: f32
     phase: Phase
     cooldown: f32
     trickle: f32
@@ -167,6 +205,10 @@ pub fn Game.new(seed: u64) -> Game {
         flares: START_FLARES
         cores: 0
         cores_total: 0
+        later: 0
+        wave: 0.0
+        rng: Rng { state: seed }
+        gloom: 0.0
         phase: .Playing
         cooldown: 0.0
         trickle: 0.0
@@ -219,14 +261,17 @@ pub fn Game.enter(mut g: Game, depth: u32) {
     g.mobs.clear()
     g.items.clear()
     g.shots.clear()
-    let r = Rng { state: level_seed(g.seed, depth, 1000) }
+    g.later = g.level.later
+    g.wave = WAVE_SECONDS
+    g.rng = Rng { state: level_seed(g.seed, depth, 1000) }
+    g.gloom = 0.0
     for i in 0..g.level.lairs.len() {
         let lair = g.level.lairs[i]
         let x = g.level.centre_x(lair.at)
         let y = g.level.centre_y(lair.at)
         let timer: f32 = if lair.kind == MobKind.Wisp { 1.0 } else { 0.0 }
-        let mode: MobMode = if r.chance(g.tune.awake) { .Hunting } else { .Asleep }
-        g.mobs.push(Mob { kind: lair.kind, mode, x, y, hp: g.level.hp[i], timer, flash: 0.0, beat: x + y })
+        let mode: MobMode = if lair.kind != MobKind.FalseCore && g.rng.chance(g.tune.awake) { .Hunting } else { .Asleep }
+        g.mobs.push(Mob { kind: lair.kind, mode, x, y, hp: lair.hp, timer, flash: 0.0, beat: x + y, face: x + y * 3.0 })
     }
     for i in 0..g.level.caches.len() {
         let c = g.level.caches[i]
@@ -362,14 +407,248 @@ priv fn Game.rouse(mut g: Game, x: f32, y: f32) {
         let m = g.mobs[i]
         let dx = m.x - x
         let dy = m.y - y
-        if m.mode != MobMode.Asleep || dx * dx + dy * dy >= far { continue }
+        // A false core keeps up its disguise.
+        if m.mode != MobMode.Asleep || m.kind == MobKind.FalseCore || dx * dx + dy * dy >= far { continue }
         m.mode = .Hunting
         g.mobs[i] = m
     }
 }
 
+/// Where the diver is from one creature.
+@derive(Copy)
+priv struct Chase {
+    dx: f32
+    dy: f32
+    dist: f32
+    /// The way to go, one cell long: at the diver, or along the passages when they are hidden.
+    ux: f32
+    uy: f32
+    sees: bool
+    lost: bool
+}
+
+/// Works out how a creature gets to the diver. One that flanks bears off to its own side until
+/// it is close.
+priv fn Game.chase(g: Game, m: Mob, i: u64, dist: f32) -> Chase {
+    let dx = g.x - m.x
+    let dy = g.y - m.y
+    let ux = dx / dist
+    let uy = dy / dist
+    let sees = g.level.sees(m.x, m.y, g.x, g.y)
+    let lost = g.tune.paths && !sees
+    if lost {
+        let next = g.next_cell(m.x, m.y)
+        let nx = g.level.centre_x(next) - m.x
+        let ny = g.level.centre_y(next) - m.y
+        let way = std.f32.max(0.01, std.f32.sqrt(nx * nx + ny * ny))
+        ux = nx / way
+        uy = ny / way
+    } else if g.tune.flank && dist > 2.5 {
+        let side: f32 = if i % 2 == 0 { 0.64 } else { -0.64 }
+        let fx = ux * 0.77 - uy * side
+        uy = uy * 0.77 + ux * side
+        ux = fx
+    }
+    Chase { dx, dy, dist, ux, uy, sees, lost }
+}
+
+/// Steps a creature out of the way of a flare about to hit it.
+priv fn Game.sidestep(g: Game, m: Mob, dt: f32) -> Mob {
+    for s in g.shots {
+        if !s.mine { continue }
+        let rx = m.x - s.x
+        let ry = m.y - s.y
+        let vx = s.dx / FLARE_SPEED
+        let vy = s.dy / FLARE_SPEED
+        let along = rx * vx + ry * vy
+        let off = ry * vx - rx * vy
+        if along < 0.0 || along > 2.5 || std.f32.abs(off) > 0.5 { continue }
+        let side: f32 = if off < 0.0 { -1.8 } else { 1.8 }
+        return g.shove(m, -vy * side * dt, vx * side * dt)
+    }
+    m
+}
+
+/// Sends a bolt from a creature toward (`ax`, `ay`), measured from where it stands.
+priv fn Game.spit(mut g: Game, m: Mob, ax: f32, ay: f32) {
+    let aim = std.f32.max(0.01, std.f32.sqrt(ax * ax + ay * ay))
+    let ux = ax / aim
+    let uy = ay / aim
+    g.shots.push(Shot { x: m.x + ux * 0.3, y: m.y + uy * 0.3, dx: ux * g.tune.bolt, dy: uy * g.tune.bolt, mine: false, live: true })
+}
+
+/// Walks at the diver at `pace` and strikes for `bite` air every `rest` seconds up close.
+priv fn Game.maul(mut g: Game, m_in: Mob, c: Chase, dt: f32, pace: f32, bite: i32, rest: f32) -> (Mob, u32) {
+    let m = m_in
+    let step = pace * g.tune.speed * dt
+    if c.dist > 0.7 { m = g.shove(m, c.ux * step, c.uy * step) }
+    if c.dist >= 0.85 || m.timer > 0.0 { return (m, 0) }
+    m.timer = rest * g.tune.reload
+    (m, g.wound(bite))
+}
+
+/// A wisp keeps its distance and spits bolts, aimed where the diver is heading deeper down.
+priv fn Game.hunt_wisp(mut g: Game, m_in: Mob, c: Chase, dt: f32) -> (Mob, u32) {
+    let m = m_in
+    let drift: f32 = if c.lost || c.dist > 3.6 { 1.9 } else if c.dist < 2.2 { -1.4 } else { 0.0 }
+    let step = drift * g.tune.speed * dt
+    m = g.shove(m, c.ux * step, c.uy * step)
+    if m.timer > 0.0 || c.dist >= 8.0 || !c.sees { return (m, 0) }
+    m.timer = 1.7 * g.tune.reload
+    let ahead = c.dist / g.tune.bolt * g.tune.lead
+    g.spit(m, g.x - m.x + g.vx * ahead, g.y - m.y + g.vy * ahead)
+    (m, EV_BOLT)
+}
+
+/// A mite scuttles from side to side as it closes in.
+priv fn Game.hunt_mite(mut g: Game, m: Mob, c: Chase, dt: f32) -> (Mob, u32) {
+    let weave: f32 = if c.dist > 1.2 { std.f32.sin(g.clock * 7.0 + m.beat * 5.0) * 2.2 * dt } else { 0.0 }
+    let moved = g.shove(m, -c.uy * weave, c.ux * weave)
+    g.maul(moved, c, dt, 2.5, 5, 0.7)
+}
+
+/// A warden turns slowly to keep its shell to the diver, then charges in a straight line and
+/// stands winded.
+priv fn Game.hunt_warden(mut g: Game, m_in: Mob, c: Chase, dt: f32) -> (Mob, u32) {
+    let m = m_in
+    m.wait = std.f32.max(0.0, m.wait - dt)
+    let fx = std.f32.cos(m.face)
+    let fy = std.f32.sin(m.face)
+    if m.act == Act.Rush {
+        let step = std.f32.min(5.0 * g.tune.speed, 7.5) * dt
+        let to = g.shove(m, fx * step, fy * step)
+        let stuck = std.f32.abs(to.x - m.x) + std.f32.abs(to.y - m.y) < step * 0.5
+        m = to
+        let hit = c.dist < 0.8
+        if hit || stuck || m.wait == 0.0 {
+            m.act = .Rest
+            m.wait = 1.8
+        }
+        return (m, if hit { g.wound(26) } else { 0 })
+    }
+    if m.act == Act.Wind {
+        if m.wait == 0.0 {
+            m.act = .Rush
+            m.wait = 1.4
+        }
+        return (m, 0)
+    }
+    if m.act == Act.Rest {
+        if m.wait == 0.0 {
+            m.act = .Roam
+            m.timer = 1.5 * g.tune.reload
+        }
+        return (m, 0)
+    }
+    let off = std.f32.atan2(fx * c.uy - fy * c.ux, fx * c.ux + fy * c.uy)
+    let most = 1.5 * dt
+    m.face += std.f32.clamp(off, -most, most)
+    if c.dist > 1.2 { m = g.shove(m, c.ux * 0.9 * g.tune.speed * dt, c.uy * 0.9 * g.tune.speed * dt) }
+    let aimed = (fx * c.dx + fy * c.dy) / c.dist > 0.97
+    if !c.sees || !aimed || c.dist > 7.0 || m.timer > 0.0 { return (m, 0) }
+    m.act = .Wind
+    m.wait = 0.6
+    (m, EV_WAKE)
+}
+
+/// A false core that has bitten runs away, and folds up again once it is well clear.
+priv fn Game.hunt_false_core(g: Game, m_in: Mob, c: Chase, dt: f32) -> Mob {
+    let m = m_in
+    m.wait = std.f32.max(0.0, m.wait - dt)
+    let step = 2.6 * g.tune.speed * dt
+    m = g.shove(m, -c.dx / c.dist * step, -c.dy / c.dist * step)
+    if m.wait == 0.0 && c.dist > 3.0 { m.mode = .Asleep }
+    m
+}
+
+/// A leech swims under the floor and the walls, rears up beside the diver and holds on until it
+/// is shot. It can only be hit while it is up.
+priv fn Game.hunt_leech(mut g: Game, m_in: Mob, c: Chase, dt: f32) -> (Mob, u32) {
+    let m = m_in
+    m.wait = std.f32.max(0.0, m.wait - dt)
+    if m.act == Act.Latched {
+        // It stays on the side it took hold of, inside the open cells.
+        let reach: f32 = 0.45
+        while reach > 0.1 && g.solid(g.x - c.dx / c.dist * reach, g.y - c.dy / c.dist * reach) { reach -= 0.1 }
+        m.x = g.x - c.dx / c.dist * reach
+        m.y = g.y - c.dy / c.dist * reach
+        if m.timer > 0.0 { return (m, 0) }
+        m.timer = 0.9 * g.tune.reload
+        return (m, g.wound(5))
+    }
+    if m.act == Act.Wind {
+        if m.wait > 0.0 { return (m, 0) }
+        if c.dist < 1.2 && c.sees {
+            m.act = .Latched
+            m.timer = 0.0
+            g.say("A leech has hold of you. Turn and burn it off.")
+        } else {
+            m.act = .Rest
+            m.wait = 1.2
+        }
+        return (m, 0)
+    }
+    if m.act == Act.Rest {
+        if m.wait == 0.0 { m.act = .Roam }
+        return (m, 0)
+    }
+    if c.dist < 0.9 && c.sees && !g.blocked(m.x, m.y, 0.1) {
+        m.act = .Wind
+        m.wait = 0.6
+        return (m, EV_WAKE)
+    }
+    let step = std.f32.min(1.7 * g.tune.speed, 2.8) * dt
+    m.x += c.dx / c.dist * step
+    m.y += c.dy / c.dist * step
+    (m, 0)
+}
+
+/// A choir hangs back, throws three bolts at once and blinks to another place in sight of the
+/// diver every few seconds.
+priv fn Game.hunt_choir(mut g: Game, m_in: Mob, c: Chase, dt: f32) -> (Mob, u32) {
+    let m = m_in
+    m.wait = std.f32.max(0.0, m.wait - dt)
+    if m.wait == 0.0 {
+        m.wait = 4.0 * g.tune.reload
+        for _ in 0..12u64 {
+            let at = g.rng.below(g.level.cells.len())
+            let x = g.level.centre_x(at)
+            let y = g.level.centre_y(at)
+            let far = (x - g.x) * (x - g.x) + (y - g.y) * (y - g.y)
+            if g.level.cells[at] != 0 || g.level.in_room(at) || far < 9.0 || far > 49.0 { continue }
+            if !g.level.sees(x, y, g.x, g.y) { continue }
+            m.x = x
+            m.y = y
+            m.timer = std.f32.max(m.timer, 0.5)
+            return (m, 0)
+        }
+    }
+    if c.lost || c.dist > 5.0 { m = g.shove(m, c.ux * 1.2 * g.tune.speed * dt, c.uy * 1.2 * g.tune.speed * dt) }
+    if m.timer > 0.0 || c.dist >= 9.0 || !c.sees { return (m, 0) }
+    m.timer = 2.4 * g.tune.reload
+    let ahead = c.dist / g.tune.bolt * g.tune.lead
+    let ax = g.x - m.x + g.vx * ahead
+    let ay = g.y - m.y + g.vy * ahead
+    g.spit(m, ax, ay)
+    g.spit(m, ax - ay * 0.27, ay + ax * 0.27)
+    g.spit(m, ax + ay * 0.27, ay - ax * 0.27)
+    (m, EV_BOLT)
+}
+
+/// True when a sleeping creature notices the diver.
+priv fn Game.notices(g: Game, m: Mob, dist: f32) -> bool {
+    // A leech feels footsteps through the floor, walls or not.
+    if m.kind == MobKind.Leech { return dist < 7.0 }
+    let near: f32 = if m.kind == MobKind.FalseCore { 1.6 } else { g.tune.wake }
+    dist < near && g.level.sees(m.x, m.y, g.x, g.y)
+}
+
 priv fn Game.move_mobs(mut g: Game, dt: f32) -> u32 {
     let events: u32 = 0
+    // What the maws and choirs do to the diver this tick, added up over all of them.
+    let pull_x: f32 = 0.0
+    let pull_y: f32 = 0.0
+    let singing = false
     if g.tune.paths { g.lay_trail() }
     for i in 0..g.mobs.len() {
         let m = g.mobs[i]
@@ -381,60 +660,133 @@ priv fn Game.move_mobs(mut g: Game, dt: f32) -> u32 {
             m.timer += dt
             if m.timer >= MELT_SECONDS { m.mode = .Gone }
         } else if m.mode == MobMode.Asleep {
-            if dist < g.tune.wake && g.level.sees(m.x, m.y, g.x, g.y) {
+            if g.notices(m, dist) {
                 m.mode = .Hunting
                 events |= EV_WAKE
-                g.rouse(m.x, m.y)
+                if m.kind == MobKind.FalseCore {
+                    m.wait = 4.0
+                    events |= g.wound(18)
+                } else {
+                    g.rouse(m.x, m.y)
+                }
             }
         } else if m.mode == MobMode.Hunting && dist > 0.01 {
             m.timer = std.f32.max(0.0, m.timer - dt)
-            let ux = dx / dist
-            let uy = dy / dist
-            let lost = g.tune.paths && !g.level.sees(m.x, m.y, g.x, g.y)
-            if lost {
-                let next = g.next_cell(m.x, m.y)
-                let nx = g.level.centre_x(next) - m.x
-                let ny = g.level.centre_y(next) - m.y
-                let way = std.f32.max(0.01, std.f32.sqrt(nx * nx + ny * ny))
-                ux = nx / way
-                uy = ny / way
-            }
-            if m.kind == MobKind.Husk {
-                if dist > 0.7 { m = g.shove(m, ux * 1.5 * g.tune.speed * dt, uy * 1.5 * g.tune.speed * dt) }
-                if dist < 0.85 && m.timer == 0.0 {
-                    m.timer = 0.9 * g.tune.reload
-                    events |= g.wound(12)
-                }
+            let c = g.chase(m, i, dist)
+            let nimble = m.kind == MobKind.Husk || m.kind == MobKind.Wisp || m.kind == MobKind.Mite || m.kind == MobKind.Choir
+            if g.tune.dodge && nimble { m = g.sidestep(m, dt) }
+            let done: (Mob, u32) = if m.kind == MobKind.Husk {
+                g.maul(m, c, dt, 1.5, 12, 0.9)
+            } else if m.kind == MobKind.Wisp {
+                g.hunt_wisp(m, c, dt)
+            } else if m.kind == MobKind.Clutch {
+                g.maul(m, c, dt, 1.0, 10, 1.2)
+            } else if m.kind == MobKind.Mite {
+                g.hunt_mite(m, c, dt)
+            } else if m.kind == MobKind.Warden {
+                g.hunt_warden(m, c, dt)
+            } else if m.kind == MobKind.FalseCore {
+                (g.hunt_false_core(m, c, dt), 0)
+            } else if m.kind == MobKind.Leech {
+                g.hunt_leech(m, c, dt)
+            } else if m.kind == MobKind.Choir {
+                if dist < 9.0 { singing = true }
+                g.hunt_choir(m, c, dt)
             } else {
-                let drift: f32 = if lost || dist > 3.6 { 1.9 } else if dist < 2.2 { -1.4 } else { 0.0 }
-                m = g.shove(m, ux * drift * g.tune.speed * dt, uy * drift * g.tune.speed * dt)
-                if m.timer == 0.0 && dist < 8.0 && g.level.sees(m.x, m.y, g.x, g.y) {
-                    m.timer = 1.7 * g.tune.reload
-                    // Deeper wisps aim where the diver is heading.
-                    let ahead = dist / g.tune.bolt * g.tune.lead
-                    let ax = dx + g.vx * ahead
-                    let ay = dy + g.vy * ahead
-                    let aim = std.f32.max(0.01, std.f32.sqrt(ax * ax + ay * ay))
-                    ux = ax / aim
-                    uy = ay / aim
-                    g.shots.push(Shot { x: m.x + ux * 0.3, y: m.y + uy * 0.3, dx: ux * g.tune.bolt, dy: uy * g.tune.bolt, mine: false, live: true })
-                    events |= EV_BOLT
+                // A maw is rooted: it drags the diver in and bites.
+                if c.sees && dist < 6.0 && dist > 0.6 {
+                    pull_x -= dx / dist * 1.4 * g.tune.speed
+                    pull_y -= dy / dist * 1.4 * g.tune.speed
                 }
+                let bites = dist < 1.1 && m.timer == 0.0
+                if bites { m.timer = 1.1 * g.tune.reload }
+                (m, if bites { g.wound(22) } else { 0 })
             }
+            m = done.0
+            events |= done.1
         }
         g.mobs[i] = m
     }
+    let pull = std.f32.sqrt(pull_x * pull_x + pull_y * pull_y)
+    if pull > 0.0 {
+        let step = std.f32.min(pull, MOST_PULL) / pull * dt
+        if !g.blocked(g.x + pull_x * step, g.y, BODY) { g.x += pull_x * step }
+        if !g.blocked(g.x, g.y + pull_y * step, BODY) { g.y += pull_y * step }
+    }
+    g.gloom = std.f32.clamp(g.gloom + (if singing { dt } else { -dt }), 0.0, 1.0)
     events
 }
 
-/// Hurts the first standing creature within reach of a flare; false when it hit nothing.
-priv fn Game.burn(mut g: Game, x: f32, y: f32) -> u32 {
+/// A random open cell for something to arrive in: reachable, out of the diver's sight and at
+/// least `WAVE_STEPS` from them, and in neither the starting room nor the lift room.
+priv fn Game.far_cell(mut g: Game) -> Option<u64> {
+    for _ in 0..40u64 {
+        let at = g.rng.below(g.level.cells.len())
+        if g.trail[at] == FAR || g.trail[at] < WAVE_STEPS || g.level.in_room(at) { continue }
+        let x = g.level.centre_x(at)
+        let y = g.level.centre_y(at)
+        let px = std.f32.abs(x - g.level.centre_x(g.level.pad))
+        let py = std.f32.abs(y - g.level.centre_y(g.level.pad))
+        if px < 3.5 && py < 3.5 { continue }
+        if g.level.sees(x, y, g.x, g.y) { continue }
+        return .Some(at)
+    }
+    .None
+}
+
+/// Brings in the next wave when it is due, with the flares to burn it.
+priv fn Game.bring_wave(mut g: Game, dt: f32) {
+    if g.later == 0 { return }
+    g.wave -= dt
+    if g.wave > 0.0 || g.mobs_left() >= MOST_STANDING { return }
+    g.wave = WAVE_SECONDS
+    g.lay_trail()
+    let needed: i32 = 0
+    for _ in 0..std.num.min(WAVE_SIZE, g.later) {
+        let kind = pick_kind(mut g.rng, g.depth)
+        let .Some(at) = g.far_cell() else { continue }
+        let x = g.level.centre_x(at)
+        let y = g.level.centre_y(at)
+        let hp = mob_hp(kind, g.depth)
+        let mode: MobMode = if kind == MobKind.FalseCore { .Asleep } else { .Hunting }
+        g.mobs.push(Mob { kind, mode, x, y, hp, timer: 1.0, flash: 0.0, beat: x + y, face: x + y * 3.0 })
+        g.later -= 1
+        needed += burn_cost(kind, hp)
+    }
+    while needed > 0 {
+        let .Some(at) = g.far_cell() else { break }
+        g.items.push(Item { kind: .Flares, x: g.level.centre_x(at), y: g.level.centre_y(at), taken: false })
+        needed -= BUNDLE_FLARES
+    }
+}
+
+/// Lets the mites out of a burst clutch, each in its own direction.
+priv fn Game.hatch(mut g: Game, x: f32, y: f32) {
+    for i in 0..MITES {
+        let turn = i.to_f32() * 2.094 + x
+        let m = Mob { kind: .Mite, mode: .Hunting, x, y, hp: mob_hp(MobKind.Mite, g.depth), timer: 0.5, flash: 0.0, beat: turn }
+        g.mobs.push(g.shove(m, std.f32.cos(turn) * 0.5, std.f32.sin(turn) * 0.5))
+    }
+}
+
+/// Hurts the first standing creature within reach of a flare at (`x`, `y`) flying along
+/// (`vx`, `vy`), and returns what happened; 0 when it hit nothing.
+priv fn Game.burn(mut g: Game, x: f32, y: f32, vx: f32, vy: f32) -> u32 {
     for i in 0..g.mobs.len() {
         let m = g.mobs[i]
         if m.mode == MobMode.Melting || m.mode == MobMode.Gone { continue }
         let dx = m.x - x
         let dy = m.y - y
         if dx * dx + dy * dy > 0.2 { continue }
+        if m.kind == MobKind.Leech && m.act == Act.Roam { continue }
+        if m.kind == MobKind.Warden {
+            let front = -(vx * std.f32.cos(m.face) + vy * std.f32.sin(m.face)) / FLARE_SPEED
+            if front > SHELL {
+                if m.mode == MobMode.Asleep { m.mode = .Hunting }
+                g.mobs[i] = m
+                return EV_IMPACT
+            }
+        }
         m.hp -= 1
         m.flash = 0.15
         let event = EV_MOB_HIT
@@ -444,8 +796,10 @@ priv fn Game.burn(mut g: Game, x: f32, y: f32) -> u32 {
             event = EV_MOB_DOWN
         } else if m.mode == MobMode.Asleep {
             m.mode = .Hunting
+            m.wait = 4.0
         }
         g.mobs[i] = m
+        if m.mode == MobMode.Melting && m.kind == MobKind.Clutch { g.hatch(m.x, m.y) }
         return event
     }
     0
@@ -455,13 +809,21 @@ priv fn Game.move_shots(mut g: Game, dt: f32) -> u32 {
     let events: u32 = 0
     for i in 0..g.shots.len() {
         let s = g.shots[i]
+        // A leech holding the diver can be nearer than a flare's first step.
+        let close: u32 = if s.mine { g.burn(s.x, s.y, s.dx, s.dy) } else { 0 }
+        if close != 0 {
+            s.live = false
+            g.shots[i] = s
+            events |= close
+            continue
+        }
         s.x += s.dx * dt
         s.y += s.dy * dt
         if g.solid(s.x, s.y) {
             s.live = false
             events |= EV_IMPACT
         } else if s.mine {
-            let hit = g.burn(s.x, s.y)
+            let hit = g.burn(s.x, s.y, s.dx, s.dy)
             if hit != 0 {
                 s.live = false
                 events |= hit
@@ -537,6 +899,7 @@ pub fn Game.step(mut g: Game, dt_in: f32, keys: u32, turn: f32) -> u32 {
     g.walk(dt, keys)
     let events = g.shoot(dt, keys)
     events |= g.move_mobs(dt)
+    g.bring_wave(dt)
     events |= g.move_shots(dt)
     events |= g.gather()
     let here = std.f32.floor(g.y).to_u64() * g.level.w + std.f32.floor(g.x).to_u64()

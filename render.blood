@@ -159,9 +159,36 @@ priv fn Game.post_all(mut g: Game) {
         let melt: f32 = if m.mode == MobMode.Melting { m.timer / MELT_SECONDS } else { 0.0 }
         if m.kind == MobKind.Husk {
             g.post(m.x, m.y, SPR_HUSK, frame, 0.95, 0.475, false, m.flash > 0.0, melt)
-        } else {
+        } else if m.kind == MobKind.Wisp {
             let hover = 0.52 + std.f32.sin(g.clock * 2.5 + m.beat) * 0.07
             g.post(m.x, m.y, SPR_WISP, frame, 0.7, hover, true, m.flash > 0.0, melt)
+        } else if m.kind == MobKind.Clutch {
+            g.post(m.x, m.y, SPR_CLUTCH, frame, 0.85, 0.425, false, m.flash > 0.0, melt)
+        } else if m.kind == MobKind.Mite {
+            g.post(m.x, m.y, SPR_MITE, frame, 0.5, 0.25, false, m.flash > 0.0, melt)
+        } else if m.kind == MobKind.Warden {
+            // The bare back shows from wherever a flare would hurt it.
+            let toward = ((g.x - m.x) * std.f32.cos(m.face) + (g.y - m.y) * std.f32.sin(m.face)) / std.f32.max(0.01, std.f32.hypot(g.x - m.x, g.y - m.y))
+            let side: u64 = if toward > SHELL { 0 } else { 1 }
+            let shake: f32 = if m.act == Act.Wind { std.f32.sin(g.clock * 60.0) * 0.03 } else { 0.0 }
+            g.post(m.x + shake, m.y - shake, SPR_WARDEN, side, 1.0, 0.5, false, m.flash > 0.0, melt)
+        } else if m.kind == MobKind.FalseCore {
+            if m.mode == MobMode.Asleep {
+                // Drawn exactly as a real lamp core is.
+                let hover = 0.42 + std.f32.sin(g.clock * 3.0 + m.x) * 0.05
+                g.post(m.x, m.y, SPR_CORE, blink, 0.5, hover, true, false, 0.0)
+            } else {
+                g.post(m.x, m.y, SPR_FALSECORE, frame, 0.7, 0.35, true, m.flash > 0.0, melt)
+            }
+        } else if m.kind == MobKind.Leech {
+            // Only its ripple shows while it swims, and nothing while it is under a wall.
+            let up = m.act != Act.Roam || m.mode == MobMode.Melting
+            g.post(m.x, m.y, SPR_LEECH, if up { 1 } else { 0 }, 0.85, 0.425, false, m.flash > 0.0, melt)
+        } else if m.kind == MobKind.Maw {
+            g.post(m.x, m.y, SPR_MAW, frame, 1.0, 0.5, false, m.flash > 0.0, melt)
+        } else {
+            let hover = 0.55 + std.f32.sin(g.clock * 1.6 + m.beat) * 0.05
+            g.post(m.x, m.y, SPR_CHOIR, frame, 0.85, hover, true, m.flash > 0.0, melt)
         }
     }
     for i in 0..g.items.len() {
@@ -367,10 +394,14 @@ priv fn wash(mut fb: [u32], keep: u32, r: u32, g: u32, b: u32) {
 /// Draws the diver's current view into `fb`, a `VIEW_W` by `VIEW_H` grid of canvas pixels.
 pub fn Game.draw(mut g: Game, mut fb: [u32]) {
     let boost = g.recoil * 0.22
+    // A choir's song closes in the dark for this frame.
+    let murk = g.look.murk
+    g.look.murk = murk * (1.0 + g.gloom * 2.5)
     g.draw_ground(mut fb, boost)
     g.draw_walls(mut fb, boost)
     g.post_all()
     g.draw_bills(mut fb, boost)
+    g.look.murk = murk
     if g.phase == Phase.Playing { g.draw_caster(mut fb) }
     g.draw_gauges(mut fb)
     if g.hurt > 0.0 { wash(mut fb, 256 - (g.hurt * 280.0).to_u32(), 220, 50, 30) }

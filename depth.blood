@@ -2,8 +2,9 @@
 /// live at each level, and how its rock and water look.
 namespace saltgrave
 
-/// A new kind of creature arrives every this many levels, starting with the first.
-pub const ARRIVAL_EVERY: u32 = 5
+/// The first endless level: from here on every kind of creature is picked at random and each
+/// level holds more of them, without limit.
+pub const ENDLESS: u32 = 36
 
 /// How the creatures of one level behave, worked out from its depth.
 @derive(Copy)
@@ -22,6 +23,10 @@ pub struct Tuning {
     paths: bool
     /// How far ahead of a moving diver wisps aim, from 0 (at the diver) to 1 (where the bolt meets them).
     lead: f32
+    /// True when creatures sidestep a flare flying at them.
+    dodge: bool
+    /// True when creatures spread out to come at the diver from two sides.
+    flank: bool
     /// The share of creatures that start the level awake and hunting.
     awake: f32
     /// How fast wisp bolts fly, in cells a second.
@@ -29,36 +34,100 @@ pub struct Tuning {
 }
 
 /// The tuning for level `depth`, counting from 1. Level 1 keeps the mine's original creatures
-/// exactly; each level after it is a little harder, and past the last new creature the
-/// creatures keep getting faster, smarter and more awake until the caps are reached.
+/// exactly. Each level after it is a little harder until the last designed level; past that,
+/// only the damage keeps climbing, without limit.
 pub fn tuning(depth: u32) -> Tuning {
     let t = (std.num.max(depth, 1) - 1).to_f32()
     Tuning {
-        speed: std.f32.min(1.0 + t * 0.03, 1.8)
-        damage: std.f32.min(1.0 + t * 0.04, 2.2)
-        reload: std.f32.max(1.0 - t * 0.025, 0.5)
-        wake: std.f32.min(9.0 + t * 0.25, 15.0)
-        shout: if depth >= 3 { std.f32.min(4.0 + t * 0.2, 9.0) } else { 0.0 }
+        speed: std.f32.min(1.0 + t * 0.0235, 1.8)
+        damage: 1.0 + t * 0.035
+        reload: std.f32.max(1.0 - t * 0.0147, 0.5)
+        wake: std.f32.min(9.0 + t * 0.18, 15.0)
+        shout: if depth >= 3 { std.f32.min(4.0 + t * 0.15, 9.0) } else { 0.0 }
         paths: depth >= 4
-        lead: if depth >= 8 { std.f32.min((t - 6.0) * 0.15, 1.0) } else { 0.0 }
-        awake: if depth > 16 { std.f32.min((t - 15.0) * 0.05, 0.6) } else { 0.0 }
-        bolt: std.f32.min(4.5 + t * 0.1, 7.5)
+        lead: if depth >= 8 { std.f32.min((t - 6.0) * 0.1, 1.0) } else { 0.0 }
+        dodge: depth >= 13
+        flank: depth >= 18
+        awake: if depth >= 23 { std.f32.min((t - 21.0) * 0.04, 0.6) } else { 0.0 }
+        bolt: std.f32.min(4.5 + t * 0.09, 7.5)
     }
 }
 
-/// How many hit points a creature of `kind` has on level `depth`.
-pub fn mob_hp(kind: MobKind, depth: u32) -> i32 {
-    let extra = ((std.num.max(depth, 1) - 1) / 8).to_i32()
-    if kind == MobKind.Husk { return 3 + extra }
-    1 + extra / 2
+/// The kinds of creature, in the order they arrive.
+pub const MOB_KINDS: u64 = 8
+
+pub fn mob_kind(i: u64) -> MobKind {
+    if i == 0 { return .Husk }
+    if i == 1 { return .Wisp }
+    if i == 2 { return .Clutch }
+    if i == 3 { return .Warden }
+    if i == 4 { return .FalseCore }
+    if i == 5 { return .Leech }
+    if i == 6 { return .Maw }
+    .Choir
 }
 
-/// How many creatures a generated level holds. It grows each level, faster past the last new
-/// creature.
+/// The first level creatures of `kind` live on.
+pub fn mob_first(kind: MobKind) -> u32 {
+    if kind == MobKind.Clutch { return 6 }
+    if kind == MobKind.Warden { return 11 }
+    if kind == MobKind.FalseCore { return 16 }
+    if kind == MobKind.Leech { return 21 }
+    if kind == MobKind.Maw { return 26 }
+    if kind == MobKind.Choir { return 31 }
+    1
+}
+
+/// The last designed level creatures of `kind` live on. Every kind comes back in the endless
+/// levels.
+pub fn mob_last(kind: MobKind) -> u32 {
+    if kind == MobKind.Husk { return 15 }
+    if kind == MobKind.Wisp { return 20 }
+    if kind == MobKind.Clutch { return 25 }
+    if kind == MobKind.Warden { return 30 }
+    ENDLESS - 1
+}
+
+/// How often a creature of `kind` is chosen on level `depth`, against the other kinds. A new
+/// kind is rare on its first level and common by its fifth, and thins out over the five levels
+/// before it leaves.
+pub fn mob_weight(kind: MobKind, depth: u32) -> u64 {
+    if depth >= ENDLESS { return 1 }
+    let first = mob_first(kind)
+    let last = mob_last(kind)
+    if depth < first || depth > last { return 0 }
+    let rise: u32 = if first == 1 { 5 } else { std.num.min(depth - first + 1, 5) }
+    let fall: u32 = if last == ENDLESS - 1 { 5 } else { std.num.min(last - depth + 1, 5) }
+    std.num.min(rise, fall).to_u64()
+}
+
+/// How many hit points a creature of `kind` has on level `depth`: one more every eight levels,
+/// until the endless ones.
+pub fn mob_hp(kind: MobKind, depth: u32) -> i32 {
+    let extra = ((std.num.clamp(depth, 1, ENDLESS) - 1) / 8).to_i32()
+    if kind == MobKind.Wisp { return 1 + extra / 2 }
+    if kind == MobKind.Mite { return 1 }
+    if kind == MobKind.Clutch { return 2 + extra }
+    if kind == MobKind.Leech { return 2 + extra / 2 }
+    if kind == MobKind.Maw { return 4 + extra }
+    3 + extra
+}
+
+/// How many mites a lye clutch lets out when it bursts.
+pub const MITES: u64 = 3
+
+/// How many flares it takes to be rid of a creature of `kind` with `hp` hit points, and of
+/// anything that comes out of it.
+pub fn burn_cost(kind: MobKind, hp: i32) -> i32 {
+    if kind == MobKind.Clutch { return hp + MITES.to_i32() }
+    hp
+}
+
+/// How many creatures a generated level holds, counting those that arrive later in waves.
 pub fn mob_count(depth: u32) -> u64 {
     let d = depth.to_u64()
-    if d <= 16 { return 8 + d * 2 }
-    std.num.min(40 + (d - 16) * 4, 110)
+    if depth < ENDLESS { return 8 + d * 2 }
+    78 + (d + 1 - ENDLESS.to_u64()) * 8
 }
 
 /// How many slots of rooms a generated level has along each side.
@@ -69,29 +138,6 @@ pub fn level_slots(depth: u32) -> u64 {
 /// How many lamp cores a generated level holds.
 pub fn core_count(depth: u32) -> u64 {
     3 + std.num.min(depth.to_u64() / 10, 2)
-}
-
-/// How often a creature of `kind` is chosen on level `depth`, against the other kinds.
-/// Older creatures thin out as new ones arrive, and leave the mine altogether deep down.
-pub fn mob_weight(kind: MobKind, depth: u32) -> u64 {
-    let d = depth.to_u64()
-    if kind == MobKind.Husk {
-        if d <= 10 { return 6 }
-        if d <= 15 { return 4 }
-        if d <= 20 { return 2 }
-        return 1
-    }
-    if d <= 15 { return 4 }
-    if d <= 20 { return 3 }
-    2
-}
-
-/// The kinds of creature, in the order `mob_weight` is asked about them.
-pub const MOB_KINDS: u64 = 2
-
-pub fn mob_kind(i: u64) -> MobKind {
-    if i == 0 { return .Husk }
-    .Wisp
 }
 
 /// How the rock and water of one depth look.
@@ -132,30 +178,37 @@ priv fn theme_at(i: u64) -> Theme {
     if i == 3 {
         return Theme { tint_r: 1.08, tint_g: 0.62, tint_b: 0.56, fog_r: 24.0, fog_g: 4.0, fog_b: 5.0, murk: 0.13, salt: 5.0, timber: 1.0, bulkhead: 2.0, vein: 2.0 }
     }
-    // Level 26 and below: the hollow, where colour and light give out.
+    // Level 21: the silt beds, murky ochre water over timber.
+    if i == 4 {
+        return Theme { tint_r: 1.12, tint_g: 0.92, tint_b: 0.5, fog_r: 30.0, fog_g: 22.0, fog_b: 6.0, murk: 0.14, salt: 3.0, timber: 5.0, bulkhead: 1.0, vein: 0.0 }
+    }
+    // Level 26: the cold throat, pale icy stone.
+    if i == 5 {
+        return Theme { tint_r: 1.05, tint_g: 1.28, tint_b: 1.45, fog_r: 26.0, fog_g: 40.0, fog_b: 50.0, murk: 0.13, salt: 5.0, timber: 0.0, bulkhead: 1.0, vein: 4.0 }
+    }
+    // Level 31 and below: the hollow, where colour and light give out.
     Theme { tint_r: 0.62, tint_g: 0.6, tint_b: 0.66, fog_r: 2.0, fog_g: 2.0, fog_b: 4.0, murk: 0.16, salt: 4.0, timber: 0.0, bulkhead: 3.0, vein: 3.0 }
 }
 
-/// The depths at which `theme_at` changes.
-priv fn theme_depth(i: u64) -> f32 {
-    if i == 0 { return 1.0 }
-    if i == 1 { return 6.0 }
-    if i == 2 { return 11.0 }
-    if i == 3 { return 16.0 }
-    26.0
-}
+/// How many looks `theme_at` holds, one every `THEME_LEVELS` levels.
+priv const THEMES: u64 = 7
+priv const THEME_LEVELS: u32 = 5
 
 priv fn blend(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
-/// The look of level `depth`, blended between the depths where the mine changes.
+/// The look of level `depth`, blended between the depths where the mine changes. The endless
+/// levels get darker one by one.
 pub fn theme(depth: u32) -> Theme {
-    let d = std.num.max(depth, 1).to_f32()
-    if d >= theme_depth(4) { return theme_at(4) }
-    let i: u64 = 0
-    while d >= theme_depth(i + 1) { i += 1 }
+    let down = std.num.max(depth, 1) - 1
+    let i = (down / THEME_LEVELS).to_u64()
+    if i + 1 >= THEMES {
+        let last = theme_at(THEMES - 1)
+        if depth >= ENDLESS { last.murk = std.f32.min(last.murk + (depth + 1 - ENDLESS).to_f32() * 0.01, 0.4) }
+        return last
+    }
     let a = theme_at(i)
     let b = theme_at(i + 1)
-    let t = (d - theme_depth(i)) / (theme_depth(i + 1) - theme_depth(i))
+    let t = (down % THEME_LEVELS).to_f32() / THEME_LEVELS.to_f32()
     Theme {
         tint_r: blend(a.tint_r, b.tint_r, t)
         tint_g: blend(a.tint_g, b.tint_g, t)
@@ -181,6 +234,8 @@ pub fn depth_name(depth: u32) -> str {
     if depth < 6 { return "the salt galleries" }
     if depth < 11 { return "the flooded works" }
     if depth < 16 { return "the crystal deep" }
-    if depth < 26 { return "the black brine" }
+    if depth < 21 { return "the black brine" }
+    if depth < 26 { return "the silt beds" }
+    if depth < 31 { return "the cold throat" }
     "the hollow"
 }

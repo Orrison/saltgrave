@@ -35,8 +35,11 @@ priv const LEVEL_ONE: str = """
 
 /// No creature may start within this many steps of the diver, walking around walls.
 pub const SAFE_STEPS: u32 = 8
+/// No creature may start closer to the diver than this in a straight line, walls or not, because
+/// tide leeches swim through walls.
+pub const SAFE_GAP: u64 = 7
 /// No creature may start in sight of the diver closer than this, in cells.
-pub const SAFE_SIGHT: f32 = 16.0
+pub const SAFE_SIGHT: u64 = 16
 /// The diver's caster holds this many flares when a game opens.
 pub const START_FLARES: i32 = 8
 /// One flare bundle gives this many flares.
@@ -62,6 +65,8 @@ pub const FAULT_LIFT_ROOM: u32 = 1024
 pub struct Lair {
     kind: MobKind
     at: u64
+    /// Hit points it starts with.
+    hp: i32
 }
 
 /// A pickup where a level puts it.
@@ -92,8 +97,8 @@ pub struct Level {
     room_y1: u64
     lairs: Vec<Lair>
     caches: Vec<Cache>
-    /// Hit points each creature starts with, for the supply rule.
-    hp: Vec<i32>
+    /// How many more creatures arrive in waves once the level is under way.
+    later: u64
 }
 
 /// The first level, read from its map.
@@ -112,7 +117,7 @@ pub fn level_one() -> Level {
         room_y1: 5
         lairs: []
         caches: []
-        hp: []
+        later: 0
     }
     for i in 0..LEVEL_ONE.len() {
         let c = LEVEL_ONE.byte(i)
@@ -129,14 +134,13 @@ pub fn level_one() -> Level {
         }
         if c == 'P' { l.spawn = at }
         if c == 'E' { l.pad = at }
-        if c == 'h' { l.lairs.push(Lair { kind: .Husk, at }) }
-        if c == 'w' { l.lairs.push(Lair { kind: .Wisp, at }) }
+        if c == 'h' { l.lairs.push(Lair { kind: .Husk, at, hp: mob_hp(MobKind.Husk, 1) }) }
+        if c == 'w' { l.lairs.push(Lair { kind: .Wisp, at, hp: mob_hp(MobKind.Wisp, 1) }) }
         if c == 'f' { l.caches.push(Cache { kind: .Flares, at }) }
         if c == 'a' { l.caches.push(Cache { kind: .Tank, at }) }
         if c == 'k' { l.caches.push(Cache { kind: .Core, at }) }
         l.cells.push(wall)
     }
-    for lair in l.lairs { l.hp.push(mob_hp(lair.kind, 1)) }
     l
 }
 
@@ -218,6 +222,28 @@ pub fn Level.in_room(l: Level, at: u64) -> bool {
     x >= l.room_x0 && x <= l.room_x1 && y >= l.room_y0 && y <= l.room_y1
 }
 
+priv fn gap(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// True when cell `at` is too close to the diver's start for a creature: within `SAFE_GAP` cells
+/// of it, or within `SAFE_SIGHT` with no wall on the straight line between their centres. The line is sampled eight times a cell, in whole numbers.
+pub fn Level.exposed(l: Level, at: u64) -> bool {
+    let ax = at % l.w
+    let ay = at / l.w
+    let bx = l.spawn % l.w
+    let by = l.spawn / l.w
+    let dx = gap(ax, bx)
+    let dy = gap(ay, by)
+    if dx * dx + dy * dy < SAFE_GAP * SAFE_GAP { return true }
+    if dx * dx + dy * dy >= SAFE_SIGHT * SAFE_SIGHT { return false }
+    let n = 8 * std.num.max(dx, dy)
+    for i in 1..n {
+        let x = ((2 * ax + 1) * (n - i) + (2 * bx + 1) * i) / (2 * n)
+        let y = ((2 * ay + 1) * (n - i) + (2 * by + 1) * i) / (2 * n)
+        if l.cells[y * l.w + x] != 0 { return false }
+    }
+    true
+}
+
 /// How many lamp cores the level holds.
 pub fn Level.cores(l: Level) -> u32 {
     let n: u32 = 0
@@ -231,16 +257,17 @@ pub fn Level.cores(l: Level) -> u32 {
 ///
 /// A fair level is a closed grid with the diver standing on floor; every lamp core can be walked
 /// to with the lift door shut; the lift pad can be reached once the door opens, and only through
-/// it; no creature starts in the diver's room, within `SAFE_STEPS` of the diver, or in sight of
-/// the diver within `SAFE_SIGHT`; every creature and pickup stands alone on floor the diver can
+/// it; no creature starts in the diver's room, within `SAFE_STEPS` or `SAFE_GAP` of the diver, or
+/// in sight of the diver within `SAFE_SIGHT`; every creature and pickup stands alone on floor the diver can
 /// reach, outside the lift room; and the flares lying in the level, with those the diver starts
-/// with, are enough to burn every creature without waiting for the caster to refill.
+/// with, are enough to burn every creature that starts in it, and whatever comes out of them,
+/// without waiting for the caster to refill.
 pub fn Level.faults(l: Level) -> u32 {
     if l.w < 3 || l.h < 3 || l.w > MAX_SIDE || l.h > MAX_SIDE || l.cells.len() != l.w * l.h {
         return FAULT_SHAPE
     }
     let n = l.cells.len()
-    if l.spawn >= n || l.door >= n || l.pad >= n || l.hp.len() != l.lairs.len() { return FAULT_SHAPE }
+    if l.spawn >= n || l.door >= n || l.pad >= n { return FAULT_SHAPE }
     let faults: u32 = 0
     for x in 0..l.w {
         if l.cells[x] == 0 || l.cells[(l.h - 1) * l.w + x] == 0 { faults |= FAULT_BORDER }
@@ -258,16 +285,14 @@ pub fn Level.faults(l: Level) -> u32 {
     if open[l.pad] == FAR { faults |= FAULT_EXIT }
     if shut[l.pad] != FAR { faults |= FAULT_GATE }
     // The lift room is what the open door adds to the reachable floor.
-    let sx = l.centre_x(l.spawn)
-    let sy = l.centre_y(l.spawn)
     let taken: Vec<bool> = []
     for _ in 0..n { taken.push(false) }
     taken[l.spawn] = true
     taken[l.pad] = true
-    let hp_total: i32 = 0
+    let needed: i32 = 0
     for i in 0..l.lairs.len() {
         let lair = l.lairs[i]
-        hp_total += l.hp[i]
+        needed += burn_cost(lair.kind, lair.hp)
         if lair.at >= n || l.cells[lair.at] != 0 || taken[lair.at] || open[lair.at] == FAR {
             faults |= FAULT_PLACE
             continue
@@ -275,10 +300,7 @@ pub fn Level.faults(l: Level) -> u32 {
         taken[lair.at] = true
         if shut[lair.at] == FAR { faults |= FAULT_LIFT_ROOM }
         let near = shut[lair.at] < SAFE_STEPS
-        let dx = l.centre_x(lair.at) - sx
-        let dy = l.centre_y(lair.at) - sy
-        let seen = dx * dx + dy * dy < SAFE_SIGHT * SAFE_SIGHT && l.sees(l.centre_x(lair.at), l.centre_y(lair.at), sx, sy)
-        if l.in_room(lair.at) || near || seen { faults |= FAULT_SAFE }
+        if l.in_room(lair.at) || near || l.exposed(lair.at) { faults |= FAULT_SAFE }
     }
     let bundles: i32 = 0
     for c in l.caches {
@@ -292,6 +314,6 @@ pub fn Level.faults(l: Level) -> u32 {
         }
         if c.kind == ItemKind.Flares { bundles += 1 }
     }
-    if START_FLARES + bundles * BUNDLE_FLARES < hp_total { faults |= FAULT_SUPPLY }
+    if START_FLARES + bundles * BUNDLE_FLARES < needed { faults |= FAULT_SUPPLY }
     faults
 }

@@ -246,3 +246,139 @@ test "from level 3 a waking creature rouses its neighbours" {
         assert (g.mobs[1].mode == MobMode.Hunting) == (depth == 3)
     }
 }
+
+/// Fires one flare from (`x`, `y`) along (`dx`, `dy`) and runs until it is gone.
+priv fn flare_from(mut g: Game, x: f32, y: f32, dx: f32, dy: f32) -> u32 {
+    g.shots.push(Shot { x, y, dx: dx * 11.0, dy: dy * 11.0, mine: true, live: true })
+    let seen: u32 = 0
+    while g.shots.len() > 0 { seen |= g.step(1.0 / 60.0, 0, 0.0) }
+    seen
+}
+
+test "a burst clutch lets out three mites" {
+    let g = lone_hunter(.Clutch, 4.5, 1.5, 6)
+    g.mobs[0].hp = 1
+    assert flare_from(mut g, 3.0, 1.5, 1.0, 0.0) & EV_MOB_DOWN != 0
+    assert g.mobs_left() == 3
+    for i in 1..4u64 { assert g.mobs[i].kind == MobKind.Mite && !g.blocked(g.mobs[i].x, g.mobs[i].y, 0.2) }
+}
+
+test "a warden's shell turns flares from the front but not from behind" {
+    let front = lone_hunter(.Warden, 3.5, 3.5, 11)
+    front.mobs[0].face = std.f32.PI
+    front.mobs[0].timer = 9.0
+    assert flare_from(mut front, 2.5, 3.5, 1.0, 0.0) & EV_IMPACT != 0
+    assert front.mobs[0].hp == 3
+    let back = lone_hunter(.Warden, 3.5, 3.5, 11)
+    back.mobs[0].face = 0.0
+    back.mobs[0].timer = 9.0
+    assert flare_from(mut back, 2.5, 3.5, 1.0, 0.0) & EV_MOB_HIT != 0
+    assert back.mobs[0].hp == 2
+}
+
+test "a warden's charge hurts a diver who stands still and misses one who steps aside" {
+    let still = lone_hunter(.Warden, 4.5, 1.5, 11)
+    still.mobs[0].face = std.f32.PI
+    assert run(mut still, 60 * 3, 0) & EV_HURT != 0
+    let quick = lone_hunter(.Warden, 4.5, 1.5, 11)
+    quick.mobs[0].face = std.f32.PI
+    let n: u64 = 0
+    while quick.mobs[0].act != Act.Rush && n < 300 {
+        let _ = quick.step(1.0 / 60.0, 0, 0.0)
+        n += 1
+    }
+    assert quick.mobs[0].act == Act.Rush
+    quick.angle = std.f32.HALF_PI
+    assert run(mut quick, 60, KEY_FORWARD) & EV_HURT == 0
+}
+
+test "a false core bites, is never counted, and folds up again out of reach" {
+    let g = empty_mine()
+    g.x = 10.5
+    g.y = 5.5
+    g.mobs.push(Mob { kind: .FalseCore, mode: .Asleep, x: 13.5, y: 5.5, hp: 3, timer: 0.0, flash: 0.0, beat: 0.0 })
+    assert run(mut g, 60, 0) & EV_HURT == 0
+    g.x = 12.2
+    let seen = run(mut g, 1, 0)
+    assert seen & EV_HURT != 0 && seen & EV_CORE == 0 && g.cores == 0
+    let hurt = g.health
+    let _ = run(mut g, 60 * 6, 0)
+    assert g.mobs[0].mode == MobMode.Asleep && g.health == hurt
+}
+
+test "a leech comes through the wall, can only be hit while up, and holds on until it is burnt" {
+    let g = lone_hunter(.Leech, 7.5, 1.5, 21)
+    g.mobs[0].hp = 1
+    assert flare_from(mut g, 7.0, 1.5, 1.0, 0.0) & (EV_MOB_HIT | EV_MOB_DOWN) == 0
+    let n: u64 = 0
+    while g.mobs[0].act != Act.Latched && n < 60 * 20 {
+        let _ = g.step(1.0 / 60.0, 0, 0.0)
+        n += 1
+    }
+    assert g.mobs[0].act == Act.Latched
+    // Walking off does not shake it.
+    let before = g.health
+    g.angle = std.f32.HALF_PI
+    let _ = run(mut g, 60, KEY_FORWARD)
+    assert g.mobs[0].act == Act.Latched && g.health < before
+    // Turning to face it and firing does.
+    g.angle = std.f32.atan2(g.mobs[0].y - g.y, g.mobs[0].x - g.x)
+    assert g.step(1.0 / 60.0, KEY_FIRE, 0.0) & EV_MOB_DOWN != 0
+}
+
+test "a maw drags the diver in, but they can still walk away" {
+    let g = lone_hunter(.Maw, 4.5, 3.5, 35)
+    g.y = 3.5
+    let _ = run(mut g, 20, 0)
+    assert g.x > 1.7
+    // Several maws together never pull faster than the diver walks.
+    g.mobs.push(g.mobs[0])
+    g.mobs.push(g.mobs[0])
+    g.x = 2.5
+    g.angle = std.f32.PI
+    let _ = run(mut g, 20, KEY_FORWARD)
+    assert g.x < 2.4
+}
+
+test "a choir throws three bolts, blinks and closes in the dark" {
+    let g = lone_hunter(.Choir, 14.5, 5.5, 31)
+    g.mobs[0].wait = 1.0
+    g.x = 10.5
+    g.y = 5.5
+    assert g.step(1.0 / 60.0, 0, 0.0) & EV_BOLT != 0
+    let bolts: u64 = 0
+    for s in g.shots { if !s.mine { bolts += 1 } }
+    assert bolts == 3
+    let blinked = false
+    for _ in 0..60 * 6u64 {
+        let x = g.mobs[0].x
+        let y = g.mobs[0].y
+        g.health = MAX_HEALTH
+        let _ = g.step(1.0 / 60.0, 0, 0.0)
+        if std.f32.abs(g.mobs[0].x - x) + std.f32.abs(g.mobs[0].y - y) > 0.5 { blinked = true }
+    }
+    assert blinked && g.gloom > 0.9
+}
+
+test "waves bring every late creature in, away from the diver and the starting room" {
+    let g = Game.new(3)
+    g.enter(60)
+    // One diver who cannot die, and creatures that are cleared away as they come.
+    let left = g.later
+    assert left > 0
+    let came: u64 = 0
+    while g.later > 0 {
+        g.mobs.clear()
+        g.shots.clear()
+        g.health = MAX_HEALTH
+        g.wave = 0.0
+        let _ = g.step(0.0, 0, 0.0)
+        for m in g.mobs {
+            let at = std.f32.floor(m.y).to_u64() * g.level.w + std.f32.floor(m.x).to_u64()
+            assert g.level.cells[at] == 0 && !g.level.in_room(at)
+            assert !g.level.sees(m.x, m.y, g.x, g.y)
+        }
+        came += g.mobs.len()
+    }
+    assert came == left
+}

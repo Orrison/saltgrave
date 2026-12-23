@@ -24,7 +24,7 @@ pub const SPR_AREA: u64 = 16384
 priv const ITEM: u64 = 64
 /// Every sprite has two frames; still sprites repeat the same one.
 pub const SPR_FRAMES: u64 = 2
-pub const SPR_COUNT: u64 = 8
+pub const SPR_COUNT: u64 = 15
 
 pub const SPR_HUSK: u64 = 0
 pub const SPR_WISP: u64 = 1
@@ -34,6 +34,13 @@ pub const SPR_CORE: u64 = 4
 pub const SPR_BEACON: u64 = 5
 pub const SPR_FLARE: u64 = 6
 pub const SPR_BOLT: u64 = 7
+pub const SPR_CLUTCH: u64 = 8
+pub const SPR_WARDEN: u64 = 9
+pub const SPR_FALSECORE: u64 = 10
+pub const SPR_LEECH: u64 = 11
+pub const SPR_MAW: u64 = 12
+pub const SPR_CHOIR: u64 = 13
+pub const SPR_MITE: u64 = 14
 
 /// Scrambles a lattice point into 32 well-mixed bits.
 @overflow(wrap)
@@ -329,6 +336,13 @@ priv fn sprite_packed(kind: u64) -> str {
     if kind == SPR_FLARES { return flares_packed() }
     if kind == SPR_TANK { return tank_packed() }
     if kind == SPR_CORE { return core_packed() }
+    if kind == SPR_CLUTCH { return clutch_packed() }
+    if kind == SPR_WARDEN { return warden_packed() }
+    if kind == SPR_FALSECORE { return falsecore_packed() }
+    if kind == SPR_LEECH { return leech_packed() }
+    if kind == SPR_MAW { return maw_packed() }
+    if kind == SPR_CHOIR { return choir_packed() }
+    if kind == SPR_MITE { return mite_packed() }
     ""
 }
 

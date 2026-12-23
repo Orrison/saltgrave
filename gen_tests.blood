@@ -1,7 +1,7 @@
 namespace saltgrave
 
 /// The deepest level the generator tests draw, well past where every size and count stops growing.
-priv const DEEPEST: u64 = 80
+priv const DEEPEST: u64 = 300
 
 /// True when `carve` with `flaw` keeps the rule `fault` for every seed and depth drawn.
 priv fn keeps(flaw: u32, fault: u32) -> verify.Proof<()> {
@@ -36,4 +36,63 @@ test "the checker catches a generator that makes mistakes" {
     verify.breaks("husk by the diver", keeps(FLAW_CROWD_SPAWN, FAULT_SAFE), .{}).assert_caught()
     verify.breaks("way round the lift door", keeps(FLAW_OPEN_LIFT, FAULT_GATE), .{}).assert_caught()
     verify.breaks("no flares", keeps(FLAW_FEW_FLARES, FAULT_SUPPLY), .{}).assert_caught()
+}
+
+/// The approved table: the creatures of a level, by the first level of its five.
+priv fn lives(kind: MobKind, depth: u32) -> bool {
+    let band = (depth - 1) / 5
+    if kind == MobKind.Husk { return band <= 2 }
+    if kind == MobKind.Wisp { return band <= 3 }
+    if kind == MobKind.Clutch { return band >= 1 && band <= 4 }
+    if kind == MobKind.Warden { return band >= 2 && band <= 5 }
+    if kind == MobKind.FalseCore { return band >= 3 }
+    if kind == MobKind.Leech { return band >= 4 }
+    if kind == MobKind.Maw { return band >= 5 }
+    band >= 6
+}
+
+test "each designed level holds only its own creatures, and new ones turn up on time" {
+    for depth in 2..36u32 {
+        for seed in 0..12u64 {
+            let l = generate(depth, seed)
+            let fresh: u64 = 0
+            for lair in l.lairs {
+                assert lives(lair.kind, depth)
+                if mob_first(lair.kind) == depth { fresh += 1 }
+            }
+            assert l.later == 0
+            if depth % 5 == 1 { assert fresh >= 2 }
+        }
+    }
+}
+
+test "endless levels mix every kind and each holds eight more than the last" {
+    let seen: Vec<bool> = []
+    for _ in 0..MOB_KINDS { seen.push(false) }
+    for depth in 36..60u32 {
+        let l = generate(depth, 9)
+        let next = generate(depth + 1, 9)
+        assert next.lairs.len() + next.later == l.lairs.len() + l.later + 8
+        for lair in l.lairs {
+            for k in 0..MOB_KINDS { if mob_kind(k) == lair.kind { seen[k] = true } }
+        }
+    }
+    for s in seen { assert s }
+}
+
+test "designed levels hold every creature the table promises" {
+    for depth in 2..36u32 {
+        for seed in 0..40u64 {
+            let l = carve(depth, level_seed(seed, depth, 0), FLAW_NONE)
+            assert l.faults() == 0 && l.lairs.len() == mob_count(depth)
+        }
+    }
+}
+
+test "the checker sees a creature behind the starting room's wall as too close" {
+    let l = level_one()
+    // Six cells east of the diver through the wall, but a long walk round.
+    l.lairs.push(Lair { kind: .Leech, at: l.spawn + 6, hp: 1 })
+    assert l.steps(l.spawn, false)[l.spawn + 6] > SAFE_STEPS
+    assert l.faults() == FAULT_SAFE
 }
