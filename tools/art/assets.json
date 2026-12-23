@@ -1,0 +1,39 @@
+{
+  "flares": {
+    "prompt": "product photo style painting of exactly three red emergency road flares bundled together with brown twine, standing upright side by side, white striker caps on top, a single small object in the center, game item icon, painterly, plain flat grey background",
+    "seed": 5
+  },
+  "tank": {
+    "prompt": "front view of a small teal scuba air tank standing upright, white band around the middle, chrome valve on top, scratched paint, game item icon, painterly, isolated on a plain black background",
+    "seed": 2
+  },
+  "core": {
+    "prompt": "front view of a glowing violet crystal held in a small brass cage, bright white-violet light inside, game item icon, painterly, isolated on a plain black background",
+    "seed": 1,
+    "pulse": true
+  },
+  "salt": {
+    "prompt": "seamless tileable texture, rough grey-blue rock salt cave wall, pale crystal flecks, thin cracks, flat even lighting, game texture",
+    "seed": 1
+  },
+  "timber": {
+    "prompt": "seamless tileable texture, old mine wall, dark weathered wooden posts and a timber beam with iron bolts, grey rock salt between, flat even lighting, game texture",
+    "seed": 1
+  },
+  "bulkhead": {
+    "prompt": "seamless tileable texture, grey-blue riveted steel bulkhead plates in a square grid, rust streaks, flat even lighting, game texture",
+    "seed": 2
+  },
+  "vein": {
+    "prompt": "seamless tileable texture, dark slate rock with thin glowing cyan crystal veins, flat even lighting, game texture",
+    "seed": 2
+  },
+  "floor": {
+    "prompt": "seamless tileable texture, top-down wet packed pale grey salt floor, small crystals, shallow cracks, flat even lighting, game texture",
+    "seed": 2
+  },
+  "roof": {
+    "prompt": "seamless tileable texture, dark wet blue-grey rock ceiling with mineral drips, flat even lighting, game texture",
+    "seed": 2
+  }
+}

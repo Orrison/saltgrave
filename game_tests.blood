@@ -41,9 +41,16 @@ test "the painted pictures unpack whole, with something in every frame" {
     assert solid(caster, 0, CASTER_W * CASTER_H) > 1000 && solid(caster, 1, CASTER_W * CASTER_H) > 1000
     let g = Game.new()
     assert g.sprites.len() == SPR_COUNT * SPR_FRAMES * SPR_AREA
-    for frame in 0..SPR_FRAMES * 2 {
-        assert solid(g.sprites, frame, SPR_AREA) > 2000
+    // The two creatures and the three items each fill both frames from their pictures.
+    for frame in 0..SPR_FRAMES * 5 {
+        assert solid(g.sprites, frame, SPR_AREA) > 1500
     }
+    // Every wall and floor picture but the lift door's comes from a painted tile.
+    for kind in 0..TEX_COUNT {
+        if kind == TEX_LIFT { continue }
+        assert unpack(texture_packed(kind)).len() == TEX_AREA
+    }
+    assert g.textures.len() == TEX_COUNT * TEX_AREA
 }
 
 test "every pickup and the lift pad can be walked to once the door is open" {

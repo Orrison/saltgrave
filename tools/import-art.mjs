@@ -47,6 +47,39 @@ const PICTURES = [
     size: [128, 128],
     anchor: 'center',
   },
+  {
+    name: 'FLARES',
+    about: 'A bundle of spare flares, standing on the floor.',
+    file: 'flares.png',
+    frames: [[0, 0, 512, 512]],
+    size: [128, 128],
+    anchor: 'bottom',
+  },
+  {
+    name: 'TANK',
+    about: 'An air tank, standing on the floor.',
+    file: 'tank.png',
+    frames: [[0, 0, 512, 512]],
+    size: [128, 128],
+    anchor: 'bottom',
+  },
+  {
+    name: 'CORE',
+    about: 'A lamp core in its cage: two frames, the second glowing brighter.',
+    file: 'core.png',
+    frames: [[0, 0, 512, 512], [512, 0, 512, 512]],
+    size: [128, 128],
+    anchor: 'center',
+  },
+  // Walls, floor and roof: each already 64 pixels square and tiling, from tools/art/process.py.
+  ...['salt', 'timber', 'bulkhead', 'vein', 'floor', 'roof'].map((name) => ({
+    name: name.toUpperCase(),
+    about: `The ${name} picture for walls, floor or roof: one 64 pixel tile.`,
+    file: `${name}.png`,
+    frames: [[0, 0, 64, 64]],
+    size: [64, 64],
+    anchor: 'fit',
+  })),
 ]
 
 function magick(args, binary = false) {
@@ -55,8 +88,10 @@ function magick(args, binary = false) {
 
 // The box around a frame's solid pixels, in source coordinates.
 function solidBox(file, [x, y, w, h]) {
-  const box = magick([file, '-crop', `${w}x${h}+${x}+${y}`, '+repage', '-alpha', 'extract', '-threshold', '50%', '-format', '%@', 'info:'])
+  const box = magick(['-quiet', file, '-crop', `${w}x${h}+${x}+${y}`, '+repage', '-alpha', 'extract', '-threshold', '50%', '-format', '%@', 'info:'])
   const [, bw, bh, bx, by] = box.match(/(\d+)x(\d+)\+(\d+)\+(\d+)/).map(Number)
+  // A wholly solid frame, such as a wall tile, has nothing to trim and measures as empty.
+  if (bw === 0) return { x0: x, y0: y, x1: x + w, y1: y + h, ox: x, oy: y }
   return { x0: x + bx, y0: y + by, x1: x + bx + bw, y1: y + by + bh, ox: x, oy: y }
 }
 

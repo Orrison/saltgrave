@@ -15,8 +15,8 @@ Blood is a pre-alpha language that is not in your training data. Before writing 
 
 ## Layout
 
-- `world.blood` holds the level map and the rules, `render.blood` draws the view, `art.blood` paints walls, floors and items by arithmetic and unpacks the painted creatures and flare caster, and `main.blood` holds the functions the page calls.
-- `art/` holds the painted source pictures of the flare caster and both creatures. `tools/import-art.mjs` shrinks them to game size and packs them into `art_data.blood`, which is generated: do not edit it by hand.
+- `world.blood` holds the level map and the rules, `render.blood` draws the view, `art.blood` unpacks the painted pictures and paints the lift door, beacon and flying flares by arithmetic, and `main.blood` holds the functions the page calls.
+- `art/` holds the source pictures of the flare caster, both creatures, the items and the wall and floor tiles. `tools/import-art.mjs` shrinks them to game size and packs them into `art_data.blood`, which is generated: do not edit it by hand. The items and tiles come from `tools/art/`: `generate.py` draws them from the prompts in `assets.json` with Hugging Face image models into `raw/`, and `process.py` cuts them out or makes them tile into `art/`. Choose seeds with `generate.py <name> --try 1 2 3`, which writes drafts to the ignored `raw/try/`.
 - `tools/sound/` is a separate Blood package, outside the game's, that composes the music and sound effects; `web/sound/` holds what it renders. Music and effects are original to Saltgrave.
 - `web/` is the page: `game.js` shows frames on the canvas, forwards input, plays music and sound, and runs the menu (device instructions, installing, music on or off, update and reload); `sw.js` is the service worker. The `KEY_*` and `EV_*` numbers in `game.js` must match the constants in `world.blood`, and the sound names in `game.js` and `sw.js` must match the files in `web/sound/`.
 - CI replaces `const VERSION = 'dev'` in `sw.js` and `game.js` with the commit. A changed `sw.js` is how installed copies find a newer build, so keep that line exactly as it is.

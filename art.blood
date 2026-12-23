@@ -168,10 +168,28 @@ pub fn texel(kind: u64, u: u64, v: u64) -> u32 {
     roof(u, v)
 }
 
-/// Paints every wall and floor picture, one after another.
+/// The packed picture for wall or floor picture `kind`, or an empty one for pictures painted by
+/// arithmetic.
+priv fn texture_packed(kind: u64) -> str {
+    if kind == TEX_SALT { return salt_packed() }
+    if kind == TEX_TIMBER { return timber_packed() }
+    if kind == TEX_BULKHEAD { return bulkhead_packed() }
+    if kind == TEX_VEIN { return vein_packed() }
+    if kind == TEX_FLOOR { return floor_packed() }
+    if kind == TEX_ROOF { return roof_packed() }
+    ""
+}
+
+/// Fills every wall and floor picture, one after another: from its painted picture where there
+/// is one, and from arithmetic for the lift door or if a picture fails to unpack.
 pub fn paint_textures() -> Vec<u32> {
     let out = Vec.with_capacity<u32>(TEX_COUNT * TEX_AREA)
     for kind in 0..TEX_COUNT {
+        let pic = unpack(texture_packed(kind))
+        if pic.len() == TEX_AREA {
+            for colour in pic { out.push(colour) }
+            continue
+        }
         for v in 0..TEX {
             for u in 0..TEX {
                 out.push(texel(kind, u, v))
@@ -304,20 +322,27 @@ pub fn unpack(packed: str) -> Vec<u32> {
     out
 }
 
-/// Fills every sprite, both frames, one after another: the creatures from their painted
-/// pictures and the items from arithmetic.
+/// The packed picture for sprite `kind`, or an empty one for sprites painted by arithmetic.
+priv fn sprite_packed(kind: u64) -> str {
+    if kind == SPR_HUSK { return husk_packed() }
+    if kind == SPR_WISP { return wisp_packed() }
+    if kind == SPR_FLARES { return flares_packed() }
+    if kind == SPR_TANK { return tank_packed() }
+    if kind == SPR_CORE { return core_packed() }
+    ""
+}
+
+/// Fills every sprite, both frames, one after another: from its painted picture where there
+/// is one, repeating a picture's only frame, and from arithmetic for the rest.
 pub fn paint_sprites() -> Vec<u32> {
-    let husk = unpack(husk_packed())
-    let wisp = unpack(wisp_packed())
     let out = Vec.with_capacity<u32>(SPR_COUNT * SPR_FRAMES * SPR_AREA)
     for kind in 0..SPR_COUNT {
+        let pic = unpack(sprite_packed(kind))
+        let frames = pic.len() / SPR_AREA
         for frame in 0..SPR_FRAMES {
-            if kind == SPR_HUSK || kind == SPR_WISP {
-                let pic = if kind == SPR_HUSK { husk.view_of() } else { wisp.view_of() }
-                for i in 0..SPR_AREA {
-                    let at = frame * SPR_AREA + i
-                    out.push(if at < pic.len() { pic[at] } else { 0 })
-                }
+            if frames > 0 && pic.len() % SPR_AREA == 0 {
+                let from = std.num.min(frame, frames - 1) * SPR_AREA
+                for i in 0..SPR_AREA { out.push(pic[from + i]) }
                 continue
             }
             for py in 0..SPR {
