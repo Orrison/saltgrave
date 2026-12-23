@@ -98,3 +98,24 @@ test "only the exact code unlocks jumping, and runs then start at that level" {
     a.go(20.0, 2)
     assert a.game.depth == 7 && a.game.phase == Phase.Playing && a.game.health == MAX_HEALTH
 }
+
+test "the menu button pauses on a phone, either way up, even while a thumb steers" {
+    let a = diving(PHONE)
+    a.touch(0, 1, 50.0, 150.0, 400.0, 250.0, false)
+    a.touch(1, 1, 50.0, 120.0, 400.0, 250.0, false)
+    a.touch(0, 2, 16.0, 16.0, 400.0, 250.0, false)
+    assert a.screen == Screen.Paused && a.keys == 0 && a.fingers.len() == 0
+    // Upright, the game's top left corner is the screen's top right.
+    let up = diving(PHONE)
+    up.touch(0, 1, 10.0, 10.0, 250.0, 400.0, true)
+    assert up.screen == Screen.Diving && up.fingers.len() == 1
+    up.touch(0, 2, 234.0, 16.0, 250.0, 400.0, true)
+    assert up.screen == Screen.Paused
+    // Just outside the button is still the thumbstick, and a computer has no button.
+    let near = diving(PHONE)
+    near.touch(0, 1, 40.0, 40.0, 400.0, 250.0, false)
+    assert near.screen == Screen.Diving
+    let laptop = diving(LAPTOP)
+    laptop.touch(0, 1, 16.0, 16.0, 400.0, 250.0, false)
+    assert laptop.screen == Screen.Diving && !laptop.game.menu_button
+}

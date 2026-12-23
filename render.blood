@@ -9,6 +9,13 @@ priv const FOV: f32 = 0.8
 priv const SCALE: f32 = 200.0
 priv const HORIZON: f32 = 100.0
 
+/// The menu button's side and its distance from the top left corner, in view pixels. It ends
+/// above and left of any line of text at the top of the view.
+priv const MENU_SIDE: i32 = 20
+priv const MENU_GAP: i32 = 3
+/// A touch this close to the corner is on the menu button; a little more than the button itself.
+pub const MENU_REACH: f32 = 30.0
+
 priv const WHITE: u32 = 0xFFFFFFFF
 priv const INK: u32 = 0xFF100C08
 
@@ -372,9 +379,15 @@ priv fn Game.draw_gauges(g: Game, mut fb: [u32]) {
     fill(mut fb, 283, 185, 4, 10, flare_colour)
     fill(mut fb, 283, 185, 4, 3, WHITE)
     number(mut fb, 292, 185, g.flares, WHITE)
+    // The menu button takes the corner on a phone, and the lamp cores move over for it.
+    let shift: i32 = if g.menu_button { MENU_SIDE + MENU_GAP } else { 0 }
+    if g.menu_button {
+        fill(mut fb, MENU_GAP, MENU_GAP, MENU_SIDE, MENU_SIDE, INK)
+        for bar in 0..3i32 { fill(mut fb, MENU_GAP + 4, MENU_GAP + 4 + bar * 5, MENU_SIDE - 8, 2, WHITE) }
+    }
     // Lamp cores, top left: one diamond each, filled once collected.
     for i in 0..g.cores_total {
-        let cx = 13 + i.to_i32() * 16
+        let cx = 13 + shift + i.to_i32() * 16
         let held = i < g.cores
         for dy in -6..7i32 {
             let half = 5 - std.i32.abs(dy) * 5 / 6

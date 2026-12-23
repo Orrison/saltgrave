@@ -244,6 +244,7 @@ for (const [type, what] of Object.entries(TOUCHES)) {
     if (e.pointerType !== 'touch') return
     const box = canvas.getBoundingClientRect()
     wasm.sg_touch(game, what, e.pointerId, e.clientX - box.left, e.clientY - box.top, box.width, box.height, sideways)
+    if (diving !== (stat(7) === 1)) sync()
     if (what !== 0 || !diving) return
     canvas.setPointerCapture?.(e.pointerId)
     e.preventDefault()

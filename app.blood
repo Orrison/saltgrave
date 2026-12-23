@@ -73,7 +73,7 @@ pub struct App {
 
 /// Opens the game at its title screen. `agent` is the browser's user agent text.
 pub fn App.open(seed: u64, agent: str, clues: u32) -> App {
-    App {
+    let a = App {
         game: Game.new(seed)
         screen: .Title
         first: 1
@@ -89,6 +89,8 @@ pub fn App.open(seed: u64, agent: str, clues: u32) -> App {
         agent: agent.clone()
         clues
     }
+    a.game.menu_button = a.handheld()
+    a
 }
 
 /// Unlocks the admin tools when `code` is right. True when they are unlocked.
@@ -198,7 +200,7 @@ pub fn App.look(mut a: App, dx: f32) {
 }
 
 /// Takes one touch at (`px`, `py`) on a view `w` by `h` pixels: `what` is 0 as it lands, 1 as it
-/// moves, 2 as it lifts and 3 if the browser takes it away. When the page shows the game
+/// moves, 2 as it lifts and 3 if the browser takes it away. One landing on the menu button pauses. When the page shows the game
 /// `sideways`, the game's x axis runs down the screen.
 pub fn App.touch(mut a: App, what: u32, id: i32, px: f32, py: f32, w: f32, h: f32, sideways: bool) {
     let x: f32 = if sideways { py } else { px }
@@ -206,6 +208,13 @@ pub fn App.touch(mut a: App, what: u32, id: i32, px: f32, py: f32, w: f32, h: f3
     if what == 0 {
         if a.screen != Screen.Diving { return }
         let across: f32 = if sideways { h } else { w }
+        let down: f32 = if sideways { w } else { h }
+        let top: f32 = if sideways { w - px } else { py }
+        let on_menu = x * VIEW_W.to_f32() < MENU_REACH * across && top * VIEW_H.to_f32() < MENU_REACH * down
+        if a.game.menu_button && on_menu {
+            a.pause()
+            return
+        }
         a.fingers.push(Finger { id, stick: x < across * 0.5, x, y, dragged: false })
         return
     }
