@@ -24,6 +24,7 @@ tools/install-blood.sh
 sudo ln -sf "$HOME/.blood/bin/blood" /usr/local/bin/blood
 
 step "Test and build"
+blood pkg fetch
 blood test
 tools/build.sh
 

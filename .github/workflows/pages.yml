@@ -29,6 +29,7 @@ jobs:
           echo "BLOOD_WASM_LD=wasm-ld-19" >> "$GITHUB_ENV"
       - name: Check, lint and test
         run: |
+          blood pkg fetch
           blood check
           blood lint
           blood test

@@ -41,6 +41,7 @@ game is built with.
 ```sh
 tools/install-blood.sh
 export PATH="$HOME/.blood/bin:$PATH"
+blood pkg fetch
 blood test
 tools/build.sh
 python3 -m http.server 8000 --directory web
