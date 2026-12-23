@@ -269,18 +269,18 @@ priv fn muzzle_flash(mut fb: [u32], cx: f32, cy: f32, strength: f32) {
 }
 
 /// The flare caster in the diver's glove. It sways with each step and kicks back along its
-/// barrel when fired; a window on the breech glows while a flare is loaded.
+/// barrel when fired; the window on the breech glows while a flare is loaded.
 priv fn Game.draw_caster(g: Game, mut fb: [u32]) {
     let sway = std.f32.sin(g.stride) * 3.0
     let dip = std.f32.abs(std.f32.cos(g.stride)) * 2.5
-    let left = 158.0 + sway + g.recoil * 12.0 * CASTER_AXIS_X
-    let top = (VIEW_H - CASTER_H).to_f32() + 3.0 + dip + g.recoil * 12.0 * CASTER_AXIS_Y
+    let left = 176.0 + sway + g.recoil * 12.0 * CASTER_AXIS_X
+    let top = (VIEW_H - CASTER_H).to_f32() + 12.0 + dip + g.recoil * 12.0 * CASTER_AXIS_Y
     if g.recoil > 0.5 {
         let cx = left + CASTER_MUZZLE_X - CASTER_AXIS_X * 7.0
         let cy = top + CASTER_MUZZLE_Y - CASTER_AXIS_Y * 7.0
         muzzle_flash(mut fb, cx, cy, g.recoil)
     }
-    let picture: u64 = if g.flares > 0 { CASTER_W * CASTER_H } else { 0 }
+    let picture: u64 = if g.flares > 0 { 0 } else { CASTER_W * CASTER_H }
     // The flash lights the brass for a moment.
     let keep = 256 - (g.recoil * 80.0).to_u32()
     let x0 = left.to_i32()
@@ -307,7 +307,8 @@ priv fn Game.draw_gauges(g: Game, mut fb: [u32]) {
     let air_colour: u32 = if g.health > 30 { rgb(60.0, 200.0, 190.0) } else { rgb(240.0, 90.0, 50.0) }
     fill(mut fb, 9, 187, air, 6, air_colour)
     number(mut fb, 78, 185, g.health, WHITE)
-    // Flares, bottom right.
+    // Flares, bottom right, on a dark plate so they read over the caster.
+    fill(mut fb, 280, 183, 30, 14, INK)
     let flare_colour: u32 = if g.flares > 0 { rgb(255.0, 180.0, 60.0) } else { rgb(150.0, 70.0, 50.0) }
     fill(mut fb, 283, 185, 4, 10, flare_colour)
     fill(mut fb, 283, 185, 4, 3, WHITE)

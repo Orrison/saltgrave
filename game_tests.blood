@@ -26,6 +26,26 @@ test "the level is a full grid with three cores, a door and a lift pad" {
     assert g.x == 1.5 && g.y == 1.5
 }
 
+/// Counts the pixels of one frame that are not see-through.
+priv fn solid(pixels: [u32], frame: u64, area: u64) -> u64 {
+    let n: u64 = 0
+    for i in frame * area..(frame + 1) * area {
+        if pixels[i] != 0 { n += 1 }
+    }
+    n
+}
+
+test "the painted pictures unpack whole, with something in every frame" {
+    let caster = paint_caster()
+    assert caster.len() == CASTER_W * CASTER_H * 2
+    assert solid(caster, 0, CASTER_W * CASTER_H) > 1000 && solid(caster, 1, CASTER_W * CASTER_H) > 1000
+    let g = Game.new()
+    assert g.sprites.len() == SPR_COUNT * SPR_FRAMES * SPR_AREA
+    for frame in 0..SPR_FRAMES * 2 {
+        assert solid(g.sprites, frame, SPR_AREA) > 2000
+    }
+}
+
 test "every pickup and the lift pad can be walked to once the door is open" {
     let g = Game.new()
     g.cells[g.door] = 0
