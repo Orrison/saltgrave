@@ -1,0 +1,39 @@
+namespace saltgrave
+
+/// The deepest level the generator tests draw, well past where every size and count stops growing.
+priv const DEEPEST: u64 = 80
+
+/// True when `carve` with `flaw` keeps the rule `fault` for every seed and depth drawn.
+priv fn keeps(flaw: u32, fault: u32) -> verify.Proof<()> {
+    verify.check(.{ seed: 7, trials: 60, shrink_replays: 32 }) { mut t =>
+        let depth = t.uint_span(2, DEEPEST).to_u32()
+        carve(depth, t.draw<u64>(), flaw).faults() & fault == 0
+    }
+}
+
+test "level one keeps every rule" {
+    assert level_one().faults() == 0
+}
+
+test "every generated level is fair and never falls back to level one" {
+    verify.property(seed: 2026, trials: 2000) { mut t =>
+        let depth = t.uint_span(2, DEEPEST).to_u32()
+        let l = generate(depth, t.draw<u64>())
+        l.faults() == 0 && l.w == level_slots(depth) * SLOT + 1 && l.cores().to_u64() == core_count(depth)
+    }
+}
+
+test "the same seed makes the same level and another seed a different one" {
+    let a = generate(9, 1234)
+    let b = generate(9, 1234)
+    let c = generate(9, 1235)
+    assert a.cells == b.cells && a.spawn == b.spawn && a.lairs.len() == b.lairs.len()
+    assert a.cells != c.cells
+}
+
+test "the checker catches a generator that makes mistakes" {
+    verify.breaks("cut passage", keeps(FLAW_CUT_PASSAGE, FAULT_CORE | FAULT_EXIT), .{}).assert_caught()
+    verify.breaks("husk by the diver", keeps(FLAW_CROWD_SPAWN, FAULT_SAFE), .{}).assert_caught()
+    verify.breaks("way round the lift door", keeps(FLAW_OPEN_LIFT, FAULT_GATE), .{}).assert_caught()
+    verify.breaks("no flares", keeps(FLAW_FEW_FLARES, FAULT_SUPPLY), .{}).assert_caught()
+}

@@ -1,0 +1,394 @@
+/// The levels below the first, made from a seed. The generator builds every level so it is
+/// fair by construction, and `generate` checks each one against `Level.faults` before anyone
+/// plays it, trying again with another seed when a level breaks a rule.
+namespace saltgrave
+
+/// Each room sits in a square slot this many cells across, walls included.
+pub const SLOT: u64 = 6
+
+/// Deliberate mistakes `carve` can make, so tests can show that `Level.faults` catches them.
+pub const FLAW_NONE: u32 = 0
+/// Leaves one passage of the level's spanning tree uncarved.
+pub const FLAW_CUT_PASSAGE: u32 = 1
+/// Puts a husk in the diver's starting room.
+pub const FLAW_CROWD_SPAWN: u32 = 2
+/// Opens a second way into the lift room, around the door.
+pub const FLAW_OPEN_LIFT: u32 = 4
+/// Leaves out the flare bundles.
+pub const FLAW_FEW_FLARES: u32 = 8
+
+priv const NONE: u64 = 0xFFFFFFFFFFFFFFFF
+
+/// A small, fast random number generator (splitmix64).
+@derive(Copy)
+pub struct Rng {
+    state: u64
+}
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> u64 {
+    r.state += 0x9E3779B97F4A7C15
+    let z = r.state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z ^ (z >> 31)
+}
+
+/// A number from 0 up to but not including `n`; 0 when `n` is 0.
+pub fn Rng.below(mut r: Rng, n: u64) -> u64 {
+    if n == 0 { return 0 }
+    r.next() % n
+}
+
+/// True with probability `p`.
+pub fn Rng.chance(mut r: Rng, p: f32) -> bool {
+    (r.next() >> 40).to_f32() / 16777216.0 < p
+}
+
+/// Mixes a run's seed with a level number and an attempt into the seed for one level.
+@overflow(wrap)
+pub fn level_seed(seed: u64, depth: u32, attempt: u64) -> u64 {
+    let r = Rng { state: seed ^ (depth.to_u64() * 0xD1B54A32D192ED03) ^ (attempt * 0xA24BAED4963EE407) }
+    r.next()
+}
+
+/// One room's slot: the room's centre and how far it reaches each way from it.
+@derive(Copy)
+priv struct Slot {
+    cx: u64
+    cy: u64
+    left: u64
+    right: u64
+    up: u64
+    down: u64
+    wall: u8
+}
+
+/// Chooses a wall picture with the theme's odds.
+priv fn pick_wall(mut r: Rng, th: Theme) -> u8 {
+    let total = th.salt + th.timber + th.bulkhead + th.vein
+    let roll = (r.next() >> 40).to_f32() / 16777216.0 * total
+    if roll < th.salt { return TEX_SALT.to_u8() + 1 }
+    if roll < th.salt + th.timber { return TEX_TIMBER.to_u8() + 1 }
+    if roll < th.salt + th.timber + th.bulkhead { return TEX_BULKHEAD.to_u8() + 1 }
+    TEX_VEIN.to_u8() + 1
+}
+
+/// Chooses a kind of creature with the odds for level `depth`.
+priv fn pick_kind(mut r: Rng, depth: u32) -> MobKind {
+    let total: u64 = 0
+    for i in 0..MOB_KINDS { total += mob_weight(mob_kind(i), depth) }
+    let roll = r.below(total)
+    for i in 0..MOB_KINDS {
+        let w = mob_weight(mob_kind(i), depth)
+        if roll < w { return mob_kind(i) }
+        roll -= w
+    }
+    .Husk
+}
+
+/// A random free floor cell inside slot `s` that the diver can reach with the lift door shut,
+/// or `NONE`.
+priv fn pick_cell(l: Level, side: u64, s: u64, taken: [bool], shut: [u32], mut r: Rng) -> u64 {
+    let x0 = (s % side) * SLOT + 1
+    let y0 = (s / side) * SLOT + 1
+    let found: Vec<u64> = []
+    for y in y0..y0 + SLOT - 1 {
+        for x in x0..x0 + SLOT - 1 {
+            let at = y * l.w + x
+            if l.cells[at] == 0 && !taken[at] && shut[at] != FAR { found.push(at) }
+        }
+    }
+    if found.is_empty() { return NONE }
+    found[r.below(found.len())]
+}
+
+priv fn carve_line(mut l: Level, a: Slot, b: Slot) {
+    if a.cy == b.cy {
+        for x in std.num.min(a.cx, b.cx)..std.num.max(a.cx, b.cx) + 1 { l.cells[a.cy * l.w + x] = 0 }
+    } else {
+        for y in std.num.min(a.cy, b.cy)..std.num.max(a.cy, b.cy) + 1 { l.cells[y * l.w + a.cx] = 0 }
+    }
+}
+
+/// Builds level `depth` from `seed`, making the mistakes in `flaw` on purpose.
+///
+/// Rooms sit one to a slot on a square grid, and each contains its slot's centre. A random
+/// spanning tree links the slots with straight passages from centre to centre, so every room
+/// can reach every other. The diver starts in one room, and the lift waits in the room the tree
+/// puts farthest from it, which is always a leaf: its one passage gets the lift door, and the
+/// extra loops that make the level less of a maze never touch it. Lamp cores go in rooms far
+/// from the start and from each other, and creatures only where `Level.faults` allows them.
+pub fn carve(depth: u32, seed: u64, flaw: u32) -> Level {
+    let r = Rng { state: seed }
+    let side = level_slots(depth)
+    let w = side * SLOT + 1
+    let th = theme(depth)
+    let l = Level {
+        w
+        h: w
+        cells: Vec.with_capacity<u8>(w * w)
+        spawn: 0
+        angle: 0.0
+        door: 0
+        pad: 0
+        room_x0: 0
+        room_y0: 0
+        room_x1: 0
+        room_y1: 0
+        lairs: []
+        caches: []
+        hp: []
+    }
+    for _ in 0..w * w { l.cells.push(TEX_SALT.to_u8() + 1) }
+    let count = side * side
+    let slots: Vec<Slot> = []
+    for s in 0..count {
+        let junction = r.chance(0.15)
+        let reach: [u64; 4] = [0, 0, 0, 0]
+        if !junction {
+            for k in 0..4u64 { reach[k] = 1 + r.below(2) }
+        }
+        slots.push(Slot { cx: (s % side) * SLOT + 3, cy: (s / side) * SLOT + 3, left: reach[0], right: reach[1], up: reach[2], down: reach[3], wall: pick_wall(mut r, th) })
+    }
+    // A spanning tree by a random depth-first walk from the diver's slot.
+    let start = r.below(count)
+    let parent: Vec<u64> = []
+    let depth_of: Vec<u64> = []
+    for _ in 0..count {
+        parent.push(NONE)
+        depth_of.push(NONE)
+    }
+    depth_of[start] = 0
+    let edge_a: Vec<u64> = []
+    let edge_b: Vec<u64> = []
+    let stack: Vec<u64> = [start]
+    let ways: Vec<u64> = []
+    while stack.len() > 0 {
+        let top = stack[stack.len() - 1]
+        ways.clear()
+        let tx = top % side
+        let ty = top / side
+        if tx > 0 && depth_of[top - 1] == NONE { ways.push(top - 1) }
+        if tx + 1 < side && depth_of[top + 1] == NONE { ways.push(top + 1) }
+        if ty > 0 && depth_of[top - side] == NONE { ways.push(top - side) }
+        if ty + 1 < side && depth_of[top + side] == NONE { ways.push(top + side) }
+        if ways.is_empty() {
+            let _ = stack.pop() ?? 0
+            continue
+        }
+        let next = ways[r.below(ways.len())]
+        parent[next] = top
+        depth_of[next] = depth_of[top] + 1
+        edge_a.push(top)
+        edge_b.push(next)
+        stack.push(next)
+    }
+    let exit: u64 = start
+    for s in 0..count {
+        if depth_of[s] > depth_of[exit] { exit = s }
+    }
+    let tree_edges = edge_a.len()
+    // Extra loops, never into the lift room.
+    for s in 0..count {
+        let sx = s % side
+        let sy = s / side
+        let near: [u64; 2] = [if sx + 1 < side { s + 1 } else { NONE }, if sy + 1 < side { s + side } else { NONE }]
+        for t in near {
+            if t == NONE || s == exit || t == exit || parent[t] == s || parent[s] == t { continue }
+            if r.chance(0.14) {
+                edge_a.push(s)
+                edge_b.push(t)
+            }
+        }
+    }
+    if flaw & FLAW_OPEN_LIFT != 0 {
+        let ex = exit % side
+        let ey = exit / side
+        let near: [u64; 4] = [if ex > 0 { exit - 1 } else { NONE }, if ex + 1 < side { exit + 1 } else { NONE }, if ey > 0 { exit - side } else { NONE }, if ey + 1 < side { exit + side } else { NONE }]
+        for t in near {
+            if t != NONE && t != parent[exit] {
+                edge_a.push(exit)
+                edge_b.push(t)
+                break
+            }
+        }
+    }
+    // Rooms, with pillars in some of the big ones. Pillars stand only where both offsets from
+    // the centre are odd, so they never shut off a cell of the room.
+    for s in 0..count {
+        let sl = slots[s]
+        for y in sl.cy - sl.up..sl.cy + sl.down + 1 {
+            for x in sl.cx - sl.left..sl.cx + sl.right + 1 { l.cells[y * w + x] = 0 }
+        }
+        let big = sl.left == 2 && sl.right == 2 && sl.up == 2 && sl.down == 2
+        if big && s != start && s != exit && r.chance(0.45) {
+            l.cells[(sl.cy - 1) * w + sl.cx - 1] = sl.wall
+            l.cells[(sl.cy - 1) * w + sl.cx + 1] = sl.wall
+            l.cells[(sl.cy + 1) * w + sl.cx - 1] = sl.wall
+            l.cells[(sl.cy + 1) * w + sl.cx + 1] = sl.wall
+        }
+    }
+    let cut = if flaw & FLAW_CUT_PASSAGE != 0 { r.below(tree_edges) } else { NONE }
+    for e in 0..edge_a.len() {
+        if e == cut { continue }
+        carve_line(mut l, slots[edge_a[e]], slots[edge_b[e]])
+    }
+    // Walls take their room's picture, and the lift room is lined with steel.
+    for y in 0..w {
+        for x in 0..w {
+            let at = y * w + x
+            if l.cells[at] == 0 { continue }
+            let s = std.num.min(y / SLOT, side - 1) * side + std.num.min(x / SLOT, side - 1)
+            l.cells[at] = slots[s].wall
+        }
+    }
+    let ex0 = (exit % side) * SLOT
+    let ey0 = (exit / side) * SLOT
+    for y in ey0..ey0 + SLOT + 1 {
+        for x in ex0..ex0 + SLOT + 1 {
+            if l.cells[y * w + x] != 0 { l.cells[y * w + x] = TEX_BULKHEAD.to_u8() + 1 }
+        }
+    }
+    // The lift door sits where the lift room's one passage crosses into it.
+    let e = slots[exit]
+    if parent[exit] != NONE {
+        let p = slots[parent[exit]]
+        if e.cy == p.cy {
+            l.door = e.cy * w + std.num.max(e.cx, p.cx) - SLOT / 2
+        } else {
+            l.door = (std.num.max(e.cy, p.cy) - SLOT / 2) * w + e.cx
+        }
+        l.cells[l.door] = TEX_LIFT.to_u8() + 1
+    }
+    l.pad = e.cy * w + e.cx
+    let sp = slots[start]
+    l.spawn = sp.cy * w + sp.cx
+    l.room_x0 = sp.cx - sp.left
+    l.room_x1 = sp.cx + sp.right
+    l.room_y0 = sp.cy - sp.up
+    l.room_y1 = sp.cy + sp.down
+    for i in 0..tree_edges {
+        if edge_a[i] == start {
+            let to = slots[edge_b[i]]
+            l.angle = std.f32.atan2(to.cy.to_f32() - sp.cy.to_f32(), to.cx.to_f32() - sp.cx.to_f32())
+            break
+        }
+    }
+    place(mut l, mut r, depth, side, start, exit, depth_of, flaw)
+    l
+}
+
+/// Puts the lamp cores, creatures and pickups into a carved level.
+priv fn place(mut l: Level, mut r: Rng, depth: u32, side: u64, start: u64, exit: u64, depth_of: [u64], flaw: u32) {
+    let count = side * side
+    let shut = l.steps(l.spawn, false)
+    let taken: Vec<bool> = []
+    for _ in 0..l.cells.len() { taken.push(false) }
+    taken[l.spawn] = true
+    taken[l.pad] = true
+    // Lamp cores: the first in the slot deepest in the tree, each next one as far as it can be
+    // from the start and from the cores already placed.
+    let chosen: Vec<u64> = [start]
+    for k in 0..core_count(depth) {
+        let best: u64 = NONE
+        let best_score: u64 = 0
+        for s in 0..count {
+            if s == exit || chosen.contains(s) { continue }
+            let score: u64 = if k == 0 { depth_of[s] * 4 } else {
+                let near: u64 = NONE
+                for c in chosen {
+                    let dx = if s % side > c % side { s % side - c % side } else { c % side - s % side }
+                    let dy = if s / side > c / side { s / side - c / side } else { c / side - s / side }
+                    near = std.num.min(near, dx + dy)
+                }
+                near * 4
+            }
+            let score_jit = score + r.below(3)
+            if best == NONE || score_jit > best_score {
+                best = s
+                best_score = score_jit
+            }
+        }
+        if best == NONE { break }
+        chosen.push(best)
+        let at = pick_cell(l, side, best, taken, shut, mut r)
+        if at == NONE { continue }
+        taken[at] = true
+        l.caches.push(Cache { kind: .Core, at })
+    }
+    // Creatures, never close to the diver or in sight of them.
+    let floor: u64 = 0
+    for c in l.cells {
+        if c == 0 { floor += 1 }
+    }
+    let wanted = std.num.min(mob_count(depth), floor / 6)
+    let sx = l.centre_x(l.spawn)
+    let sy = l.centre_y(l.spawn)
+    let hp_total: i32 = 0
+    for _ in 0..wanted {
+        let kind = pick_kind(mut r, depth)
+        for _ in 0..24u64 {
+            let s = r.below(count)
+            if s == start || s == exit { continue }
+            let at = pick_cell(l, side, s, taken, shut, mut r)
+            if at == NONE || shut[at] < SAFE_STEPS || l.in_room(at) { continue }
+            let dx = l.centre_x(at) - sx
+            let dy = l.centre_y(at) - sy
+            if dx * dx + dy * dy < SAFE_SIGHT * SAFE_SIGHT && l.sees(l.centre_x(at), l.centre_y(at), sx, sy) { continue }
+            taken[at] = true
+            l.lairs.push(Lair { kind, at })
+            l.hp.push(mob_hp(kind, depth))
+            hp_total += mob_hp(kind, depth)
+            break
+        }
+    }
+    if flaw & FLAW_CROWD_SPAWN != 0 {
+        let at = if l.spawn % l.w > l.room_x0 { l.spawn - 1 } else { l.spawn + 1 }
+        if l.cells[at] == 0 && !taken[at] {
+            taken[at] = true
+            l.lairs.push(Lair { kind: .Husk, at })
+            l.hp.push(mob_hp(MobKind.Husk, depth))
+        }
+    }
+    // Enough flares to burn every creature, a few spare, and air tanks.
+    let short = std.num.max(0, hp_total - START_FLARES)
+    let bundles = (short + BUNDLE_FLARES - 1) / BUNDLE_FLARES + 1 + (depth / 6).to_i32()
+    if flaw & FLAW_FEW_FLARES != 0 { bundles = 0 }
+    let tanks = 1 + l.lairs.len() / 5
+    let gifts: Vec<ItemKind> = []
+    for _ in 0..bundles { gifts.push(.Flares) }
+    for _ in 0..tanks { gifts.push(.Tank) }
+    for kind in gifts {
+        for _ in 0..24u64 {
+            let s = r.below(count)
+            if s == exit { continue }
+            let at = pick_cell(l, side, s, taken, shut, mut r)
+            if at == NONE { continue }
+            taken[at] = true
+            l.caches.push(Cache { kind, at })
+            break
+        }
+    }
+}
+
+/// Lets a level into the game. `faults` is its `Level.faults`, and anything but 0 stops the
+/// program: a contract cannot run the checker itself, because Blood refuses loops and
+/// allocation inside one.
+priv fn admit(move l: Level, faults: u32) -> Level requires faults == 0 { l }
+
+/// The level to play at `depth` in a run started from `seed`. Level 1 is always the same;
+/// below it, the first carved level that keeps every rule of `Level.faults`. If no try does,
+/// the diver gets level 1's layout instead.
+pub fn generate(depth: u32, seed: u64) -> Level {
+    if depth > 1 {
+        for attempt in 0..16u64 {
+            let l = carve(depth, level_seed(seed, depth, attempt), FLAW_NONE)
+            let faults = l.faults()
+            if faults == 0 { return admit(move l, faults) }
+        }
+    }
+    let l = level_one()
+    let faults = l.faults()
+    admit(move l, faults)
+}

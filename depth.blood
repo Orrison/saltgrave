@@ -1,0 +1,181 @@
+/// How the mine changes as the diver goes deeper: how hard its creatures are, which of them
+/// live at each level, and how its rock and water look.
+namespace saltgrave
+
+/// A new kind of creature arrives every this many levels, starting with the first.
+pub const ARRIVAL_EVERY: u32 = 5
+
+/// How the creatures of one level behave, worked out from its depth.
+@derive(Copy)
+pub struct Tuning {
+    /// Multiplies how fast creatures move.
+    speed: f32
+    /// Multiplies the air a hit takes.
+    damage: f32
+    /// Multiplies the time between a creature's attacks.
+    reload: f32
+    /// How far away a creature in sight of the diver wakes, in cells.
+    wake: f32
+    /// A creature that wakes rouses the sleeping ones within this many cells; 0 for none.
+    shout: f32
+    /// True when creatures that lose sight of the diver follow the passages toward them.
+    paths: bool
+    /// How far ahead of a moving diver wisps aim, from 0 (at the diver) to 1 (where the bolt meets them).
+    lead: f32
+    /// The share of creatures that start the level awake and hunting.
+    awake: f32
+    /// How fast wisp bolts fly, in cells a second.
+    bolt: f32
+}
+
+/// The tuning for level `depth`, counting from 1. Level 1 keeps the mine's original creatures
+/// exactly; each level after it is a little harder, and past the last new creature the
+/// creatures keep getting faster, smarter and more awake until the caps are reached.
+pub fn tuning(depth: u32) -> Tuning {
+    let t = (std.num.max(depth, 1) - 1).to_f32()
+    Tuning {
+        speed: std.f32.min(1.0 + t * 0.03, 1.8)
+        damage: std.f32.min(1.0 + t * 0.04, 2.2)
+        reload: std.f32.max(1.0 - t * 0.025, 0.5)
+        wake: std.f32.min(9.0 + t * 0.25, 15.0)
+        shout: if depth >= 3 { std.f32.min(4.0 + t * 0.2, 9.0) } else { 0.0 }
+        paths: depth >= 4
+        lead: if depth >= 8 { std.f32.min((t - 6.0) * 0.15, 1.0) } else { 0.0 }
+        awake: if depth > 16 { std.f32.min((t - 15.0) * 0.05, 0.6) } else { 0.0 }
+        bolt: std.f32.min(4.5 + t * 0.1, 7.5)
+    }
+}
+
+/// How many hit points a creature of `kind` has on level `depth`.
+pub fn mob_hp(kind: MobKind, depth: u32) -> i32 {
+    let extra = ((std.num.max(depth, 1) - 1) / 8).to_i32()
+    if kind == MobKind.Husk { return 3 + extra }
+    1 + extra / 2
+}
+
+/// How many creatures a generated level holds. It grows each level, faster past the last new
+/// creature.
+pub fn mob_count(depth: u32) -> u64 {
+    let d = depth.to_u64()
+    if d <= 16 { return 8 + d * 2 }
+    std.num.min(40 + (d - 16) * 4, 110)
+}
+
+/// How many slots of rooms a generated level has along each side.
+pub fn level_slots(depth: u32) -> u64 {
+    std.num.min(4 + depth.to_u64() / 4, 10)
+}
+
+/// How many lamp cores a generated level holds.
+pub fn core_count(depth: u32) -> u64 {
+    3 + std.num.min(depth.to_u64() / 10, 2)
+}
+
+/// How often a creature of `kind` is chosen on level `depth`, against the other kinds.
+/// Older creatures thin out as new ones arrive, and leave the mine altogether deep down.
+pub fn mob_weight(kind: MobKind, depth: u32) -> u64 {
+    let d = depth.to_u64()
+    if kind == MobKind.Husk {
+        if d <= 10 { return 6 }
+        if d <= 15 { return 4 }
+        if d <= 20 { return 2 }
+        return 1
+    }
+    if d <= 15 { return 4 }
+    if d <= 20 { return 3 }
+    2
+}
+
+/// The kinds of creature, in the order `mob_weight` is asked about them.
+pub const MOB_KINDS: u64 = 2
+
+pub fn mob_kind(i: u64) -> MobKind {
+    if i == 0 { return .Husk }
+    .Wisp
+}
+
+/// How the rock and water of one depth look.
+@derive(Copy)
+pub struct Theme {
+    /// Multiplies the red, green and blue of every wall, floor and roof picture.
+    tint_r: f32
+    tint_g: f32
+    tint_b: f32
+    /// The colour of the water everything fades into.
+    fog_r: f32
+    fog_g: f32
+    fog_b: f32
+    /// How quickly light fades with distance.
+    murk: f32
+    /// How often each wall is chosen: salt, timber, bulkhead and crystal vein.
+    salt: f32
+    timber: f32
+    bulkhead: f32
+    vein: f32
+}
+
+/// The look of the mine at each of the depths where it changes; levels between them blend.
+priv fn theme_at(i: u64) -> Theme {
+    // Level 1: the salt galleries.
+    if i == 0 {
+        return Theme { tint_r: 1.0, tint_g: 1.0, tint_b: 1.0, fog_r: 5.0, fog_g: 15.0, fog_b: 22.0, murk: 0.09, salt: 5.0, timber: 3.0, bulkhead: 1.0, vein: 1.0 }
+    }
+    // Level 6: the flooded works, green water and rusting steel.
+    if i == 1 {
+        return Theme { tint_r: 0.82, tint_g: 1.04, tint_b: 0.86, fog_r: 6.0, fog_g: 22.0, fog_b: 14.0, murk: 0.1, salt: 2.0, timber: 2.0, bulkhead: 5.0, vein: 1.0 }
+    }
+    // Level 11: the crystal deep, violet light in black rock.
+    if i == 2 {
+        return Theme { tint_r: 0.9, tint_g: 0.72, tint_b: 1.12, fog_r: 16.0, fog_g: 6.0, fog_b: 26.0, murk: 0.115, salt: 2.0, timber: 0.0, bulkhead: 1.0, vein: 6.0 }
+    }
+    // Level 16: the black brine, rock stained red.
+    if i == 3 {
+        return Theme { tint_r: 1.08, tint_g: 0.62, tint_b: 0.56, fog_r: 24.0, fog_g: 4.0, fog_b: 5.0, murk: 0.13, salt: 5.0, timber: 1.0, bulkhead: 2.0, vein: 2.0 }
+    }
+    // Level 26 and below: the hollow, where colour and light give out.
+    Theme { tint_r: 0.62, tint_g: 0.6, tint_b: 0.66, fog_r: 2.0, fog_g: 2.0, fog_b: 4.0, murk: 0.16, salt: 4.0, timber: 0.0, bulkhead: 3.0, vein: 3.0 }
+}
+
+/// The depths at which `theme_at` changes.
+priv fn theme_depth(i: u64) -> f32 {
+    if i == 0 { return 1.0 }
+    if i == 1 { return 6.0 }
+    if i == 2 { return 11.0 }
+    if i == 3 { return 16.0 }
+    26.0
+}
+
+priv fn blend(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// The look of level `depth`, blended between the depths where the mine changes.
+pub fn theme(depth: u32) -> Theme {
+    let d = std.num.max(depth, 1).to_f32()
+    if d >= theme_depth(4) { return theme_at(4) }
+    let i: u64 = 0
+    while d >= theme_depth(i + 1) { i += 1 }
+    let a = theme_at(i)
+    let b = theme_at(i + 1)
+    let t = (d - theme_depth(i)) / (theme_depth(i + 1) - theme_depth(i))
+    Theme {
+        tint_r: blend(a.tint_r, b.tint_r, t)
+        tint_g: blend(a.tint_g, b.tint_g, t)
+        tint_b: blend(a.tint_b, b.tint_b, t)
+        fog_r: blend(a.fog_r, b.fog_r, t)
+        fog_g: blend(a.fog_g, b.fog_g, t)
+        fog_b: blend(a.fog_b, b.fog_b, t)
+        murk: blend(a.murk, b.murk, t)
+        salt: blend(a.salt, b.salt, t)
+        timber: blend(a.timber, b.timber, t)
+        bulkhead: blend(a.bulkhead, b.bulkhead, t)
+        vein: blend(a.vein, b.vein, t)
+    }
+}
+
+/// What the part of the mine at level `depth` is called.
+pub fn depth_name(depth: u32) -> str {
+    if depth < 6 { return "the salt galleries" }
+    if depth < 11 { return "the flooded works" }
+    if depth < 16 { return "the crystal deep" }
+    if depth < 26 { return "the black brine" }
+    "the hollow"
+}
