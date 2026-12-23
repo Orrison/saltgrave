@@ -11,18 +11,18 @@ priv fn run(mut g: Game, n: u64, keys: u32) -> u32 {
 
 /// A game with every creature removed, for tests about the diver alone.
 priv fn empty_mine() -> Game {
-    let g = Game.new()
+    let g = Game.new(0)
     g.mobs.clear()
     g
 }
 
 test "the level is a full grid with three cores, a door and a lift pad" {
-    let g = Game.new()
-    assert g.cells.len() == MAP_W * MAP_H
+    let g = Game.new(0)
+    assert g.level.cells.len() == g.level.w * g.level.h
     assert g.cores_total == 3
     assert g.mobs_left() == 9
-    assert g.cells[g.door] == TEX_LIFT.to_u8() + 1
-    assert g.cells[g.pad] == 0
+    assert g.level.cells[g.level.door] == TEX_LIFT.to_u8() + 1
+    assert g.level.cells[g.level.pad] == 0
     assert g.x == 1.5 && g.y == 1.5
 }
 
@@ -39,7 +39,7 @@ test "the painted pictures unpack whole, with something in every frame" {
     let caster = paint_caster()
     assert caster.len() == CASTER_W * CASTER_H * 2
     assert solid(caster, 0, CASTER_W * CASTER_H) > 1000 && solid(caster, 1, CASTER_W * CASTER_H) > 1000
-    let g = Game.new()
+    let g = Game.new(0)
     assert g.sprites.len() == SPR_COUNT * SPR_FRAMES * SPR_AREA
     // The two creatures and the three items each fill both frames from their pictures.
     for frame in 0..SPR_FRAMES * 5 {
@@ -54,25 +54,25 @@ test "the painted pictures unpack whole, with something in every frame" {
 }
 
 test "every pickup and the lift pad can be walked to once the door is open" {
-    let g = Game.new()
-    g.cells[g.door] = 0
+    let g = Game.new(0)
+    g.level.cells[g.level.door] = 0
     let seen: Vec<bool> = []
-    for _ in 0..g.cells.len() { seen.push(false) }
-    let todo: Vec<u64> = [MAP_W + 1]
-    seen[MAP_W + 1] = true
+    for _ in 0..g.level.cells.len() { seen.push(false) }
+    let todo: Vec<u64> = [g.level.w + 1]
+    seen[g.level.w + 1] = true
     while todo.len() > 0 {
         let at = todo.pop() ?? 0
-        let around: [u64; 4] = [at - 1, at + 1, at - MAP_W, at + MAP_W]
+        let around: [u64; 4] = [at - 1, at + 1, at - g.level.w, at + g.level.w]
         for next in around {
-            if g.cells[next] == 0 && !seen[next] {
+            if g.level.cells[next] == 0 && !seen[next] {
                 seen[next] = true
                 todo.push(next)
             }
         }
     }
-    assert seen[g.pad]
+    assert seen[g.level.pad]
     for it in g.items {
-        let at = std.f32.floor(it.y).to_u64() * MAP_W + std.f32.floor(it.x).to_u64()
+        let at = std.f32.floor(it.y).to_u64() * g.level.w + std.f32.floor(it.x).to_u64()
         assert seen[at]
     }
 }
@@ -111,7 +111,7 @@ test "an empty caster refills itself a little" {
 }
 
 test "three flares bring down a husk" {
-    let g = Game.new()
+    let g = Game.new(0)
     g.mobs.clear()
     g.mobs.push(Mob { kind: .Husk, mode: .Asleep, x: 4.5, y: 1.5, hp: 3, timer: 0.0, flash: 0.0, beat: 0.0 })
     g.angle = 0.0
@@ -125,7 +125,7 @@ test "three flares bring down a husk" {
 }
 
 test "a husk that reaches the diver hurts them" {
-    let g = Game.new()
+    let g = Game.new(0)
     g.mobs.clear()
     g.mobs.push(Mob { kind: .Husk, mode: .Asleep, x: 4.5, y: 1.5, hp: 3, timer: 0.0, flash: 0.0, beat: 0.0 })
     let seen = run(mut g, 60 * 4, 0)
@@ -134,7 +134,7 @@ test "a husk that reaches the diver hurts them" {
 }
 
 test "a wisp's bolt is stopped by a wall" {
-    let g = Game.new()
+    let g = Game.new(0)
     g.mobs.clear()
     // The start room's east wall stands between this wisp and the diver.
     g.mobs.push(Mob { kind: .Wisp, mode: .Hunting, x: 8.5, y: 1.5, hp: 1, timer: 0.0, flash: 0.0, beat: 0.0 })
@@ -148,15 +148,16 @@ test "the last lamp core opens the lift door and the pad ends the game" {
     for i in 0..g.items.len() {
         let it = g.items[i]
         if it.kind != ItemKind.Core { continue }
-        assert g.cells[g.door] != 0
+        assert g.level.cells[g.level.door] != 0
         g.x = it.x
         g.y = it.y
         seen |= g.step(0.016, 0, 0.0)
     }
     assert g.cores == 3 && seen & EV_DOOR != 0
-    assert g.cells[g.door] == 0
-    g.x = (g.pad % MAP_W).to_f32() + 0.5
-    g.y = (g.pad / MAP_W).to_f32() + 0.5
+    assert g.level.cells[g.level.door] == 0
+    assert g.notice.contains("gates opening") && g.notice_left > 0.0
+    g.x = (g.level.pad % g.level.w).to_f32() + 0.5
+    g.y = (g.level.pad / g.level.w).to_f32() + 0.5
     assert g.step(0.016, 0, 0.0) & EV_WIN != 0
     assert g.phase == Phase.Escaped
 }
@@ -177,7 +178,7 @@ test "a full air gauge leaves the tank where it is" {
 }
 
 test "a frame covers the whole view with opaque, varied pixels" {
-    let g = Game.new()
+    let g = Game.new(0)
     let fb: Vec<u32> = []
     for _ in 0..VIEW_W * VIEW_H { fb.push(0) }
     g.draw(mut fb.items.slice_mut(0, VIEW_W * VIEW_H))
@@ -188,5 +189,17 @@ test "a frame covers the whole view with opaque, varied pixels" {
         if px != first { varied = true }
     }
     assert varied
-    assert g.depth.len() == VIEW_W
+    assert g.reach.len() == VIEW_W
+}
+
+test "escaping a level lets the diver go down to a harder one with fresh air" {
+    let g = Game.new(5)
+    assert !g.descend()
+    g.phase = .Escaped
+    g.health = 3
+    g.flares = 0
+    assert g.descend()
+    assert g.depth == 2 && g.phase == Phase.Playing
+    assert g.health == MAX_HEALTH && g.flares == START_FLARES && g.cores == 0
+    assert g.level.w != 24 && g.mobs.len() == g.level.lairs.len()
 }

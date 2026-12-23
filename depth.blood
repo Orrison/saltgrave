@@ -171,6 +171,11 @@ pub fn theme(depth: u32) -> Theme {
     }
 }
 
+/// A wall or floor colour as it looks in theme `th`.
+pub fn tinted(colour: u32, th: Theme) -> u32 {
+    rgb((colour & 0xFF).to_f32() * th.tint_r, ((colour >> 8) & 0xFF).to_f32() * th.tint_g, ((colour >> 16) & 0xFF).to_f32() * th.tint_b)
+}
+
 /// What the part of the mine at level `depth` is called.
 pub fn depth_name(depth: u32) -> str {
     if depth < 6 { return "the salt galleries" }

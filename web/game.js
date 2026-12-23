@@ -89,7 +89,10 @@ if (typeof wasm.__wasm_call_ctors === 'function') wasm.__wasm_call_ctors()
 const fb = wasm.blood_alloc(W * H * 4, 16) >>> 0
 if (fb === 0) throw new Error('Saltgrave could not allocate its frame buffer')
 
-let game = wasm.sg_open()
+// Each run gets its own seed, which decides every level below the first.
+const newRun = () => wasm.sg_open(crypto.getRandomValues(new BigUint64Array(1))[0])
+
+let game = newRun()
 let image = null
 let keys = 0
 let turn = 0
@@ -186,6 +189,7 @@ function pause(title, button, ended = false) {
   fingers.clear()
   blurb.textContent = title
   go.textContent = button
+  $('stop').hidden = true
   card.hidden = false
   if (ended) stopMusic(2.5)
   else musicLevel(0.35)
@@ -203,14 +207,21 @@ function frame(now) {
   show()
   const phase = wasm.sg_stat(game, 0)
   if (phase === 1) return pause('The mine keeps you. The husks close in and the water goes dark.', 'Dive again', true)
-  if (phase === 2) return pause('The lift hums awake and carries you up into daylight. You made it out.', 'Dive again', true)
+  if (phase === 2) {
+    const depth = wasm.sg_stat(game, 6)
+    pause(`Level ${depth} is behind you. Ride the lift up into daylight, or send it further down?`, `Go down to level ${depth + 1}`)
+    $('stop').hidden = false
+    return
+  }
   requestAnimationFrame(frame)
 }
 
 function start() {
-  if (wasm.sg_stat(game, 0) !== 0) {
+  const phase = wasm.sg_stat(game, 0)
+  if (phase === 2) wasm.sg_descend(game)
+  if (phase === 1) {
     wasm.sg_close(game)
-    game = wasm.sg_open()
+    game = newRun()
   }
   openAudio()
   startMusic()
@@ -226,6 +237,13 @@ function start() {
 }
 
 go.addEventListener('click', start)
+$('stop').addEventListener('click', () => {
+  const depth = wasm.sg_stat(game, 6)
+  wasm.sg_close(game)
+  game = newRun()
+  show()
+  pause(`The lift carries you up into daylight. You cleared ${depth} ${depth === 1 ? 'level' : 'levels'}.`, 'Dive again', true)
+})
 
 canvas.addEventListener('mousedown', () => {
   if (!playing || handheld) return

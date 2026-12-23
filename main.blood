@@ -2,16 +2,24 @@
 /// asks for a picture.
 namespace saltgrave
 
-/// Starts a game and returns its handle for the other calls.
+/// Starts a run whose generated levels come from `seed`, and returns its handle for the other calls.
 @export("sg_open")
-pub fn sg_open() -> u64 {
-    std.hot.box_new<Game>(Game.new())
+pub fn sg_open(seed: u64) -> u64 {
+    std.hot.box_new<Game>(Game.new(seed))
 }
 
 /// Ends a game and frees its memory. False when the handle is not a live game.
 @export("sg_close")
 pub fn sg_close(handle: u64) -> bool {
     std.hot.try_box_drop<Game>(handle)
+}
+
+/// Takes an escaped diver down to the next level. False when they have not escaped.
+@export("sg_descend")
+pub fn sg_descend(handle: u64) -> bool {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return false }
+    defer { std.hot.box_put<Game>(handle, move g) }
+    g.descend()
 }
 
 /// Advances the game by `dt` seconds. `keys` holds the `KEY_*` flags that are down and `turn`
@@ -35,7 +43,7 @@ pub fn sg_frame(handle: u64, mut fb: [u32]) -> bool {
 }
 
 /// Reads one number for the page: 0 phase (0 playing, 1 dead, 2 escaped), 1 health, 2 flares,
-/// 3 cores held, 4 cores in the level, 5 creatures still standing.
+/// 3 cores held, 4 cores in the level, 5 creatures still standing, 6 which level this is.
 @export("sg_stat")
 pub fn sg_stat(handle: u64, which: u32) -> i32 {
     let .Some(g) = std.hot.try_box_take<Game>(handle) else { return -1 }
@@ -48,5 +56,6 @@ pub fn sg_stat(handle: u64, which: u32) -> i32 {
     if which == 3 { return g.cores.to_i32() }
     if which == 4 { return g.cores_total.to_i32() }
     if which == 5 { return g.mobs_left().to_i32() }
+    if which == 6 { return g.depth.to_i32() }
     -1
 }

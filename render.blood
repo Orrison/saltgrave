@@ -9,16 +9,32 @@ priv const FOV: f32 = 0.8
 priv const SCALE: f32 = 200.0
 priv const HORIZON: f32 = 100.0
 
-/// The colour of deep water that everything fades into.
-priv const FOG_R: u32 = 5
-priv const FOG_G: u32 = 15
-priv const FOG_B: u32 = 22
-
 priv const WHITE: u32 = 0xFFFFFFFF
 priv const INK: u32 = 0xFF100C08
 
 /// Digits 0 to 9 as 3 by 5 dot patterns, top row in the highest bits.
 priv const DIGITS: [u32; 10] = [0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF]
+
+/// The printable characters from space to `~`, five dots wide and seven high, top row in the
+/// highest bits. They are the public-domain X11 "5x7" fixed font.
+priv const LETTERS: [u64; 95] = [
+    0x000000000, 0x108420080, 0x294A00000, 0x015F57D40, 0x01D4715C0, 0x424444840,
+    0x011445140, 0x108400000, 0x110842080, 0x208421100, 0x014471140, 0x0084F9080,
+    0x000001888, 0x0000F0000, 0x000003180, 0x004444000, 0x114A52880, 0x1184211C0,
+    0x3242223C0, 0x784C14980, 0x1194F1080, 0x7A1C14980, 0x321C94980, 0x784422100,
+    0x324C94980, 0x325270980, 0x018C03180, 0x018C03110, 0x004441040, 0x001E07800,
+    0x010411100, 0x114220080, 0x3256B4180, 0x3252F4A40, 0x725C94B80, 0x325084980,
+    0x725294B80, 0x7A1C843C0, 0x7A1C84200, 0x3250B49C0, 0x4A5E94A40, 0x3884211C0,
+    0x084214980, 0x4A98C5240, 0x4210843C0, 0x4BDE94A40, 0x4B5AB5A40, 0x325294980,
+    0x7252E4200, 0x325296982, 0x7252E5240, 0x324824980, 0x388421080, 0x4A5294980,
+    0x4A5293180, 0x4A52F7A40, 0x4A4C64A40, 0x294A21080, 0x7844443C0, 0x3908421C0,
+    0x020820800, 0x3842109C0, 0x114000000, 0x0000003C0, 0x208000000, 0x000E95940,
+    0x421C94B80, 0x000C84180, 0x084E949C0, 0x000CB6180, 0x1148E2100, 0x000E9320E,
+    0x421C94A40, 0x100C211C0, 0x080210944, 0x4214C5240, 0x3084211C0, 0x0014F4A40,
+    0x001C94A40, 0x000C94980, 0x001C94B90, 0x000E949C2, 0x001C94200, 0x000EC1B80,
+    0x211C420C0, 0x0012949C0, 0x000A52880, 0x001297BC0, 0x001263240, 0x001292888,
+    0x001E223C0, 0x088C21040, 0x108421080, 0x208621100, 0x2A8000000
+]
 
 /// Mixes `colour` with a target colour, keeping `keep` parts in 256 of the original.
 priv fn mix(colour: u32, keep: u32, r: u32, g: u32, b: u32) -> u32 {
@@ -30,13 +46,13 @@ priv fn mix(colour: u32, keep: u32, r: u32, g: u32, b: u32) -> u32 {
 }
 
 /// Fades `colour` into the fog; `light` runs from 0 (all fog) to 256 (untouched).
-priv fn lit(colour: u32, light: u32) -> u32 {
-    mix(colour, light, FOG_R, FOG_G, FOG_B)
+priv fn lit(colour: u32, light: u32, look: Theme) -> u32 {
+    mix(colour, light, look.fog_r.to_u32(), look.fog_g.to_u32(), look.fog_b.to_u32())
 }
 
 /// How much light reaches something `dist` cells away, from 0 to 256.
-priv fn light_at(dist: f32, boost: f32) -> u32 {
-    let l = 1.25 / (1.0 + dist * dist * 0.09) + boost
+priv fn light_at(dist: f32, boost: f32, look: Theme) -> u32 {
+    let l = 1.25 / (1.0 + dist * dist * look.murk) + boost
     (std.f32.clamp(l, 0.0, 1.0) * 256.0).to_u32()
 }
 
@@ -50,7 +66,7 @@ priv fn Game.draw_ground(g: Game, mut fb: [u32], boost: f32) {
     let roof_base = TEX_ROOF * TEX_AREA
     for row in 0..half {
         let dist = 0.5 * SCALE / (row.to_f32() + 0.5)
-        let light = light_at(dist, boost)
+        let light = light_at(dist, boost, g.look)
         let step_x = dist * 2.0 * plane_x / VIEW_W.to_f32()
         let step_y = dist * 2.0 * plane_y / VIEW_W.to_f32()
         let wx = g.x + dist * (dir_x - plane_x)
@@ -61,8 +77,8 @@ priv fn Game.draw_ground(g: Game, mut fb: [u32], boost: f32) {
             let tu = ((wx * 64.0).to_i32() & 63).to_u64()
             let tv = ((wy * 64.0).to_i32() & 63).to_u64()
             let at = tv * TEX + tu
-            fb[floor_row + col] = lit(g.textures[floor_base + at], light)
-            fb[roof_row + col] = lit(g.textures[roof_base + at], light)
+            fb[floor_row + col] = lit(g.textures[floor_base + at], light, g.look)
+            fb[roof_row + col] = lit(g.textures[roof_base + at], light, g.look)
             wx += step_x
             wy += step_y
         }
@@ -74,7 +90,7 @@ priv fn Game.draw_walls(mut g: Game, mut fb: [u32], boost: f32) {
     let dir_y = std.f32.sin(g.angle)
     let plane_x = -dir_y * FOV
     let plane_y = dir_x * FOV
-    g.depth.clear()
+    g.reach.clear()
     for col in 0..VIEW_W {
         let cam = 2.0 * (col.to_f32() + 0.5) / VIEW_W.to_f32() - 1.0
         let rx = dir_x + plane_x * cam
@@ -99,10 +115,10 @@ priv fn Game.draw_walls(mut g: Game, mut fb: [u32], boost: f32) {
                 cy += step_y
                 crossed_y = true
             }
-            wall = g.cell(cx, cy)
+            wall = g.level.cell(cx, cy)
         }
         let dist: f32 = std.f32.max(0.02, if crossed_y { next_y - gap_y } else { next_x - gap_x })
-        g.depth.push(dist)
+        g.reach.push(dist)
         let along: f32 = if crossed_y { g.x + dist * rx } else { g.y + dist * ry }
         let tu = std.num.min(63, ((along - std.f32.floor(along)) * 64.0).to_u64())
         if (crossed_y && ry > 0.0) || (!crossed_y && rx < 0.0) { tu = 63 - tu }
@@ -112,10 +128,10 @@ priv fn Game.draw_walls(mut g: Game, mut fb: [u32], boost: f32) {
         let y1 = std.num.min(VIEW_H, (top + height).to_u64() + 1)
         let base = (wall.to_u64() - 1) * TEX_AREA
         let shade: f32 = if crossed_y { 0.78 } else { 1.0 }
-        let light = (light_at(dist, boost).to_f32() * shade).to_u32()
+        let light = (light_at(dist, boost, g.look).to_f32() * shade).to_u32()
         for y in y0..y1 {
             let tv = std.num.min(63, ((y.to_f32() + 0.5 - top) / height * 64.0).to_u64())
-            fb[y * VIEW_W + col] = lit(g.textures[base + tv * TEX + tu], light)
+            fb[y * VIEW_W + col] = lit(g.textures[base + tv * TEX + tu], light, g.look)
         }
     }
 }
@@ -189,10 +205,10 @@ priv fn Game.draw_bills(g: Game, mut fb: [u32], boost: f32) {
         let x1 = std.num.min(VIEW_W, std.f32.max(0.0, left + size).to_u64() + 1)
         let y0 = std.f32.max(0.0, top).to_u64()
         let y1 = std.num.min(VIEW_H, std.f32.max(0.0, top + size).to_u64() + 1)
-        let light = light_at(b.depth, boost)
+        let light = light_at(b.depth, boost, g.look)
         let gone = (b.melt * 256.0).to_u32()
         for x in x0..x1 {
-            if b.depth >= g.depth[x] { continue }
+            if b.depth >= g.reach[x] { continue }
             let fu = (x.to_f32() + 0.5 - left) / size
             if fu < 0.0 || fu >= 1.0 { continue }
             let u = (fu * SPR.to_f32()).to_u64()
@@ -203,7 +219,7 @@ priv fn Game.draw_bills(g: Game, mut fb: [u32], boost: f32) {
                 let colour = g.sprites[b.picture + v * SPR + u]
                 if colour == 0 { continue }
                 if gone > 0 && (hash(u.to_u32() / 2, v.to_u32() / 2, 3) & 255) < gone { continue }
-                let shown: u32 = if b.white { WHITE } else if b.bright { colour } else { lit(colour, light) }
+                let shown: u32 = if b.white { WHITE } else if b.bright { colour } else { lit(colour, light, g.look) }
                 fb[y * VIEW_W + x] = shown
             }
         }
@@ -298,6 +314,22 @@ priv fn Game.draw_caster(g: Game, mut fb: [u32]) {
     }
 }
 
+/// Writes one line of text centred across the view with its top at `y`, over a dark plate.
+priv fn caption(mut fb: [u32], y: i32, line: str, colour: u32) {
+    let width = line.len().to_i32() * 5
+    let left = (VIEW_W.to_i32() - width) / 2
+    fill(mut fb, left - 4, y - 3, width + 8, 13, INK)
+    for i in 0..line.len() {
+        let c = line.byte(i)
+        if c < ' ' || c > '~' { continue }
+        let glyph = LETTERS[(c - ' ').to_u64()]
+        for dot in 0..35u64 {
+            if (glyph >> (34 - dot)) & 1 == 0 { continue }
+            fill(mut fb, left + (i * 5 + dot % 5).to_i32(), y + (dot / 5).to_i32(), 1, 1, colour)
+        }
+    }
+}
+
 priv fn Game.draw_gauges(g: Game, mut fb: [u32]) {
     // Sight.
     fill(mut fb, 159, 99, 2, 2, WHITE)
@@ -343,6 +375,7 @@ pub fn Game.draw(mut g: Game, mut fb: [u32]) {
     g.draw_gauges(mut fb)
     if g.hurt > 0.0 { wash(mut fb, 256 - (g.hurt * 280.0).to_u32(), 220, 50, 30) }
     if g.glint > 0.0 { wash(mut fb, 256 - (g.glint * 300.0).to_u32(), 255, 220, 150) }
+    if g.phase == Phase.Playing && g.notice_left > 0.0 { caption(mut fb, 28, g.notice, WHITE) }
     if g.phase == Phase.Dead { wash(mut fb, 110, 60, 8, 10) }
     if g.phase == Phase.Escaped { wash(mut fb, 120, 250, 214, 150) }
 }
